@@ -642,13 +642,26 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
   md = md.replace(/(?:^|\n)#{1,6}\s*Related Articles:?[\s\S]*?(?=\n\n#{1,6}|\n\n[A-Z]|$)/gi, "");
   md = md.replace(/(?:^|\n)\*+\s*Related Articles:?[\s\S]*?(?=\n\n|\n[#A-Z]|$)/gi, "");
 
-  // 11. Strip inline sponsored blocks & partner promo sections
+  // 11. Strip inline sponsored blocks & partner promo sections (including tl;dr sec / Beehiiv / Substack newsletter sponsors)
   md = md.replace(
-    /(?:^|\n)#{1,6}\s*(?:Sponsored Content|Sponsored by|Partner Content|Partner Perspective|A Message From Our Sponsor|Presented by|Partner Spotlight)[\s\S]*?(?=\n\n#{1,6}|\n\n[A-Z0-9]|$)/gi,
-    ""
+    /(?:^|\n)#{1,6}[ \t]+[^a-zA-Z0-9\n]*(?:Sponsors?|Sponsored|Sponsored Content|Sponsored Post|Sponsored by|Partner Content|Partner Perspective|A Message From Our Sponsor|Presented by|Partner Spotlight|Featured Sponsor|Today[’']s Sponsor|This Week[’']s Sponsor|Newsletter Sponsor)\b[^\n]*[\s\S]*?(?=\n#{1,6}[ \t]|\n(?:---|___|\*\*\*)[ \t]*(?:\n|$)|$)/gi,
+    "\n"
+  );
+  md = md.replace(
+    /(?:^|\n)#{1,6}[ \t]+[^\n]*(?:\((?:Sponsor|Sponsored)\)|\[(?:Sponsor|Sponsored)\])[^\n]*[\s\S]*?(?=\n#{1,6}[ \t]|\n(?:---|___|\*\*\*)[ \t]*(?:\n|$)|$)/gi,
+    "\n"
+  );
+  md = md.replace(
+    /(?:^|\n)\*{2,3}[^a-zA-Z0-9\n*]*(?:Sponsors?|Sponsored|Sponsored Post|Today[’']s Sponsor|This Week[’']s Sponsor|Featured Sponsor):?[ \t]*\*{2,3}[ \t]*\n[\s\S]*?(?=\n#{1,6}[ \t]|\n(?:---|___|\*\*\*)[ \t]*(?:\n|$)|$)/gi,
+    "\n"
   );
   md = md.replace(
     /(?:^|\n)\*+(?:Sponsored Content|Sponsored by|Partner Content|Presented by|This article is sponsored by|This post is brought to you by|A message from our sponsor:?)[\s\S]*?\*+(?:\n|$)/gi,
+    ""
+  );
+  // Strip individual inline newsletter items explicitly tagged (Sponsor), (Sponsored), [Sponsor], or [Sponsored]
+  md = md.replace(
+    /(?:^|\n)[^\n]*(?:\((?:Sponsor|Sponsored)\)|\[(?:Sponsor|Sponsored)\])[^\n]*(?:\n(?![ \t]*(?:[-*+]|\d+\.|#{1,6}[ \t]|---|___|\*\*\*))[^\n]+)*/gi,
     ""
   );
   // 12. Strip copyright footers and publisher licensing notices
@@ -1224,6 +1237,28 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
   );
   html = html.replace(
     /<p>\s*(?:<em>)?\s*(?:Sponsored by|Presented by|This article is sponsored by|This post is brought to you by|A message from (?:our|the) sponsor:?)[\s\S]*?(?:<\/em>)?\s*<\/p>/gi,
+    ""
+  );
+  // Strip newsletter sponsor heading sections (e.g. tl;dr sec, Beehiiv, Substack) up to the next heading or horizontal rule
+  html = html.replace(
+    /<h[1-6][^>]*>(?:<(?:strong|b|em|i|span)[^>]*>)?[^a-zA-Z0-9<]*(?:Sponsors?|Sponsored|Sponsored Content|Sponsored Post|Sponsored by|Partner Content|Partner Perspective|Partner Spotlight|A Message From Our Sponsor|Featured Sponsor|Today[’']s Sponsor|This Week[’']s Sponsor|Newsletter Sponsor)\b[^<]*(?:<\/(?:strong|b|em|i|span)>)?<\/h[1-6]>[\s\S]*?(?=<h[1-6]\b|<hr\b|$)/gi,
+    ""
+  );
+  html = html.replace(
+    /<h[1-6][^>]*>[^<]*(?:\((?:Sponsor|Sponsored)\)|\[(?:Sponsor|Sponsored)\])[^<]*<\/h[1-6]>[\s\S]*?(?=<h[1-6]\b|<hr\b|$)/gi,
+    ""
+  );
+  html = html.replace(
+    /<p[^>]*>\s*(?:<(?:strong|b|em|i|span)[^>]*>)?[^a-zA-Z0-9<]*(?:Sponsors?|Sponsored|Sponsored Post|Today[’']s Sponsor|This Week[’']s Sponsor|Featured Sponsor):?\s*(?:<\/(?:strong|b|em|i|span)>)?\s*<\/p>[\s\S]*?(?=<h[1-6]\b|<hr\b|$)/gi,
+    ""
+  );
+  // Strip individual inline sponsored list items or paragraphs tagged (Sponsor) / (Sponsored) / [Sponsor] / [Sponsored]
+  html = html.replace(
+    /<li[^>]*>(?:(?!<\/li>)[\s\S]){0,1500}?(?:\((?:Sponsor|Sponsored)\)|\[(?:Sponsor|Sponsored)\])(?:(?!<\/li>)[\s\S]){0,1500}?<\/li>/gi,
+    ""
+  );
+  html = html.replace(
+    /<p[^>]*>(?:(?!<\/p>)[\s\S]){0,1500}?(?:\((?:Sponsor|Sponsored)\)|\[(?:Sponsor|Sponsored)\])(?:(?!<\/p>)[\s\S]){0,1500}?<\/p>/gi,
     ""
   );
   // Strip Foreign Affairs & publication front matter: issue dates, author bylines, comments links, action bars, audio toolbars, issue volume

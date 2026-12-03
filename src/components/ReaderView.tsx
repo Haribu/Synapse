@@ -11,6 +11,7 @@ import {
   Trash2,
   AlertTriangle,
   Check,
+  Play,
 } from "lucide-react";
 import { decodeHtmlEntities } from "@/lib/utils/decode";
 import { cleanArticleHtml } from "@/lib/utils/clean-article";
@@ -132,6 +133,7 @@ export function ReaderView({
   const [enablingAutoHydrate, setEnablingAutoHydrate] = useState(false);
   const [autoHydrateSuccess, setAutoHydrateSuccess] = useState<string | null>(null);
   const [lightboxImg, setLightboxImg] = useState<LightboxImage | null>(null);
+  const [videoLoaded, setVideoLoaded] = useState<boolean>(false);
 
   // Responsive full content state
   const [currentFullHtml, setCurrentFullHtml] = useState<string | null>(
@@ -179,6 +181,7 @@ export function ReaderView({
     }
     if (prevItemIdRef.current !== item?.id) {
       setMobileBarsHidden(false);
+      setVideoLoaded(false);
       let savedTop = 0;
       if (typeof window !== "undefined" && item?.id) {
         try {
@@ -1118,17 +1121,45 @@ export function ReaderView({
             )}
           </div>
 
-          {/* Embedded Video Player if YouTube */}
+          {/* Embedded Video Player if YouTube (click-to-load facade + keyed iframe) */}
           {effectiveVideoId && (
             <div className="mb-8 rounded-xl overflow-hidden aspect-video bg-black shadow-2xl border border-slate-200 dark:border-slate-800">
-              <iframe
-                src={`https://www.youtube.com/embed/${effectiveVideoId}?autoplay=0&rel=0`}
-                title={item.title}
-                className="w-full h-full"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-                referrerPolicy="strict-origin-when-cross-origin"
-              />
+              {videoLoaded ? (
+                <iframe
+                  key={effectiveVideoId}
+                  src={`https://www.youtube.com/embed/${effectiveVideoId}?autoplay=1&rel=0`}
+                  title={item.title}
+                  className="w-full h-full"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  referrerPolicy="strict-origin-when-cross-origin"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setVideoLoaded(true)}
+                  aria-label={`Play video: ${item.title}`}
+                  className="group relative w-full h-full flex items-center justify-center bg-black cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
+                  <img
+                    src={`https://i.ytimg.com/vi/${effectiveVideoId}/maxresdefault.jpg`}
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (!img.dataset.fallback) {
+                        img.dataset.fallback = "1";
+                        img.src = `https://i.ytimg.com/vi/${effectiveVideoId}/hqdefault.jpg`;
+                      }
+                    }}
+                    alt={item.title}
+                    className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
+                    loading="lazy"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/20 pointer-events-none" />
+                  <div className="absolute flex items-center justify-center w-16 h-11 rounded-2xl bg-red-600/95 group-hover:bg-red-600 group-hover:scale-105 transition-all shadow-xl">
+                    <Play className="w-6 h-6 text-white fill-white ml-0.5" />
+                  </div>
+                </button>
+              )}
             </div>
           )}
 

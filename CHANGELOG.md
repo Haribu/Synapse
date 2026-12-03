@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [1.5.1] - 2026-11-20
+
+### Fixed
+- **Non-English Cross-Post Filtering (`src/lib/utils/language-filter.ts`, `src/lib/services/sync-engine.ts`):**
+  - Added `isNonEnglishTitle` to detect titles predominantly written in non-Latin scripts (Cyrillic, CJK, Kana, Hangul, Arabic, Hebrew, etc.) while preserving English titles with isolated foreign terms, accented Latin characters, or math symbols.
+  - Wired `syncFeed` to skip ingesting non-English cross-posts (such as Russian-language talks on `tonsky.me`) and added `purgeNonEnglishItemsFromDb` to the startup hygiene sweep to remove existing unstarred, non-work non-English items.
+  - Added unit tests in `src/lib/utils/language-filter.test.ts`.
+- **Newsletter Sponsor Section & Inline Sponsor Stripping (`src/lib/utils/clean-article.ts`):**
+  - Expanded `cleanArticleMarkdown` and `cleanArticleHtml` to strip newsletter sponsor sections (`### Sponsor`, `**Sponsor**`, `Today's Sponsor`, `Featured Sponsor`, etc.) and inline `(Sponsor)` / `[Sponsored]` list items and paragraphs from newsletters like `tl;dr sec`, Beehiiv, and Substack.
+  - Added unit tests in `src/lib/utils/clean-article.test.ts` verifying both Markdown and HTML sponsor removal while preserving surrounding editorial content.
+- **YouTube Reader Player Subframe Crashes (`src/components/ReaderView.tsx`):**
+  - Replaced the eager YouTube `<iframe>` embed with a click-to-load thumbnail facade (`maxresdefault.jpg` with `hqdefault.jpg` fallback) so triaging Watch Later items does not spin up heavy YouTube player processes until clicked.
+  - Added `key={effectiveVideoId}` on the mounted `<iframe>` so switching videos cleanly unmounts the previous player instead of reusing the same subframe process in place.
+
 ## [1.5.0] - 2026-11-16
 
 ### Added

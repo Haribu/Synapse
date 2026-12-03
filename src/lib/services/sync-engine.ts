@@ -10,6 +10,7 @@ import { cleanArticleMarkdown, cleanAuthor } from "@/lib/utils/clean-article";
 import { cleanArticleHtml } from "@/lib/utils/clean-article";
 import { cleanUrl } from "@/lib/services/link-cleaner";
 import { purgeYouTubeShortsFromDb } from "@/lib/services/shorts-purge";
+import { isNonEnglishTitle, purgeNonEnglishItemsFromDb } from "@/lib/utils/language-filter";
 
 const turndown = new TurndownService({
   headingStyle: "atx",
@@ -269,6 +270,11 @@ export async function syncSingleFeed(feedId: string): Promise<SyncFeedResult> {
         // Guard against ancient historical articles (> 3 years old) infiltrating the feed,
         // EXCEPT when the feed currently has zero stored articles (allow initial archive hydration).
         if (hasStoredArticles && item.publishedAt && item.publishedAt.getTime() < threeYearsAgoMs) {
+          continue;
+        }
+
+        // Skip non-English (predominantly non-Latin script) cross-posts on English feeds
+        if (isNonEnglishTitle(item.title)) {
           continue;
         }
 
@@ -841,6 +847,14 @@ export async function rehydrateAndCleanTargetedSources(options?: {
         `DELETE FROM feed_items WHERE title LIKE '%True Tiger%' OR title LIKE '%Scandalous on Road%'`
       )
       .run();
+
+    const purgedNonEnglish = purgeNonEnglishItemsFromDb(sqlite);
+    if (purgedNonEnglish > 0) {
+      logger.info(
+        "SyncEngine",
+        `Purged ${purgedNonEnglish} non-English feed item(s) during hygiene sweep`
+      );
+    }
 
     // Heal corrupted reading_list items where a saved hyperlink erroneously inherited its parent feed item's title/content or generic anchor text
     const corruptedReadingItems = sqlite

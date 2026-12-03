@@ -673,4 +673,57 @@ and [Mira Rapp-Hooper](https://www.foreignaffairs.com/authors/mira-rapp-hooper)
     expect(cleanedMd).not.toContain("China’s AI Diplomacy Is Working");
     expect(cleanedMd).not.toContain("More by Jesús Fernández-Villaverde");
   });
+
+  it("strips tl;dr sec and newsletter sponsor sections and inline sponsored items in HTML and Markdown", () => {
+    const rawMd = `## AppSec
+
+Cyber Chaos Monkey tests resilience in production environments.
+
+### Sponsor
+
+**Secure Software Delivery Toolkit**
+
+Ship fast without letting scanner noise set the agenda. Get 4 practical resources to benchmark your SDLC.
+
+[Download the Toolkit](https://example.com/sponsor)
+
+## Cloud Security
+
+- [Top 10 AWS Security Research of 2026](https://example.com/aws) - Deep dive into IAM edge cases.
+- [VendorX Cloud Scanner](https://example.com/vendorx) (Sponsor) - Automated compliance in 5 minutes.
+- [Offsec Harness Index](https://example.com/offsec) - Benchmark of offensive security harnesses.`;
+
+    const cleanedMd = cleanArticleMarkdown(
+      rawMd,
+      "[tl;dr sec] #355 - Cyber Chaos Monkey, Offsec Harness Index, Top 10 AWS Security Research of 2026"
+    );
+    expect(cleanedMd).toContain("Cyber Chaos Monkey tests resilience");
+    expect(cleanedMd).toContain("Top 10 AWS Security Research of 2026");
+    expect(cleanedMd).toContain("Offsec Harness Index");
+    expect(cleanedMd).not.toContain("Secure Software Delivery Toolkit");
+    expect(cleanedMd).not.toContain("Download the Toolkit");
+    expect(cleanedMd).not.toContain("VendorX Cloud Scanner");
+
+    const rawHtml = `<h2>AppSec</h2>
+<p>Cyber Chaos Monkey tests resilience in production environments.</p>
+<h3>Sponsor</h3>
+<p><strong>Secure Software Delivery Toolkit</strong></p>
+<p>Ship fast without letting scanner noise set the agenda.</p>
+<h2>Cloud Security</h2>
+<ul>
+  <li><a href="https://example.com/aws">Top 10 AWS Security Research of 2026</a> - Deep dive into IAM edge cases.</li>
+  <li><a href="https://example.com/vendorx">VendorX Cloud Scanner</a> (Sponsor) - Automated compliance in 5 minutes.</li>
+  <li><a href="https://example.com/offsec">Offsec Harness Index</a> - Benchmark of offensive security harnesses.</li>
+</ul>`;
+
+    const cleanedHtml = cleanArticleHtml(
+      rawHtml,
+      "[tl;dr sec] #355 - Cyber Chaos Monkey, Offsec Harness Index, Top 10 AWS Security Research of 2026"
+    );
+    expect(cleanedHtml).toContain("Cyber Chaos Monkey tests resilience");
+    expect(cleanedHtml).toContain("Top 10 AWS Security Research of 2026");
+    expect(cleanedHtml).toContain("Offsec Harness Index");
+    expect(cleanedHtml).not.toContain("Secure Software Delivery Toolkit");
+    expect(cleanedHtml).not.toContain("VendorX Cloud Scanner");
+  });
 });
