@@ -11,6 +11,8 @@ import {
   isVideoCandidate,
   selectShortBacklogArticleForVideoNudge,
   shouldShowVideoBacklogNudge,
+  shouldDeferAutoMarkReadOnSelect,
+  getVideoSelectionReadPolicy,
   BacklogCandidate,
 } from "./backlog-nudges";
 
@@ -276,5 +278,173 @@ describe("backlog-nudges utilities", () => {
     expect(shouldShowVideoBacklogNudge({ ...base, clearedBacklogToday: true })).toBe(false);
     expect(shouldShowVideoBacklogNudge({ ...base, snoozedThisSession: true })).toBe(false);
     expect(shouldShowVideoBacklogNudge({ ...base, candidate: null })).toBe(false);
+  });
+
+  test("shouldDeferAutoMarkReadOnSelect defers for Watch Later videos and nudged videos", () => {
+    const videoItem: BacklogCandidate = {
+      id: "vid-1",
+      title: "Talk Video",
+      url: "https://www.youtube.com/watch?v=abc123def45",
+      mediaType: "video",
+      videoId: "abc123def45",
+    };
+    const articleItem: BacklogCandidate = {
+      id: "art-1",
+      title: "Saved Essay",
+      url: "https://example.com/essay",
+      mediaType: "article",
+    };
+    const backlogCandidates: BacklogCandidate[] = [articleItem];
+
+    // Text articles never defer, even in watch_later
+    expect(
+      shouldDeferAutoMarkReadOnSelect({
+        item: articleItem,
+        selectedView: "watch_later",
+        enableVideoBacklogNudge: true,
+        clearedBacklogToday: false,
+        snoozedThisSession: false,
+        backlogCandidates,
+      })
+    ).toBe(false);
+
+    // Watch Later videos always defer, even when nudge is disabled or cleared
+    expect(
+      shouldDeferAutoMarkReadOnSelect({
+        item: videoItem,
+        selectedView: "watch_later",
+        enableVideoBacklogNudge: false,
+        clearedBacklogToday: true,
+        snoozedThisSession: true,
+        backlogCandidates: [],
+      })
+    ).toBe(true);
+
+    // Unread/all videos defer when the pre-play nudge will show
+    expect(
+      shouldDeferAutoMarkReadOnSelect({
+        item: videoItem,
+        selectedView: "unread",
+        enableVideoBacklogNudge: true,
+        clearedBacklogToday: false,
+        snoozedThisSession: false,
+        backlogCandidates,
+      })
+    ).toBe(true);
+
+    // Unread/all videos do not defer when nudge is suppressed or backlog is empty
+    expect(
+      shouldDeferAutoMarkReadOnSelect({
+        item: videoItem,
+        selectedView: "unread",
+        enableVideoBacklogNudge: false,
+        clearedBacklogToday: false,
+        snoozedThisSession: false,
+        backlogCandidates,
+      })
+    ).toBe(false);
+    expect(
+      shouldDeferAutoMarkReadOnSelect({
+        item: videoItem,
+        selectedView: "unread",
+        enableVideoBacklogNudge: true,
+        clearedBacklogToday: true,
+        snoozedThisSession: false,
+        backlogCandidates,
+      })
+    ).toBe(false);
+    expect(
+      shouldDeferAutoMarkReadOnSelect({
+        item: videoItem,
+        selectedView: "unread",
+        enableVideoBacklogNudge: true,
+        clearedBacklogToday: false,
+        snoozedThisSession: true,
+        backlogCandidates,
+      })
+    ).toBe(false);
+    expect(
+      shouldDeferAutoMarkReadOnSelect({
+        item: videoItem,
+        selectedView: "unread",
+        enableVideoBacklogNudge: true,
+        clearedBacklogToday: false,
+        snoozedThisSession: false,
+        backlogCandidates: [],
+      })
+    ).toBe(false);
+  });
+
+  test("getVideoSelectionReadPolicy splits Watch Later (play) from unsaved nudged videos (leave)", () => {
+    const unsavedVideo: BacklogCandidate = {
+      id: "vid-1",
+      title: "Talk Video",
+      url: "https://www.youtube.com/watch?v=abc123def45",
+      mediaType: "video",
+      videoId: "abc123def45",
+      isStarred: false,
+    };
+    const starredVideo: BacklogCandidate = { ...unsavedVideo, id: "vid-2", isStarred: true };
+    const articleItem: BacklogCandidate = {
+      id: "art-1",
+      title: "Saved Essay",
+      url: "https://example.com/essay",
+      mediaType: "article",
+    };
+
+    expect(
+      getVideoSelectionReadPolicy({
+        item: articleItem,
+        selectedView: "unread",
+        enableVideoBacklogNudge: true,
+        clearedBacklogToday: false,
+        snoozedThisSession: false,
+        backlogCandidates: [articleItem],
+      })
+    ).toBe("immediate");
+
+    expect(
+      getVideoSelectionReadPolicy({
+        item: unsavedVideo,
+        selectedView: "watch_later",
+        enableVideoBacklogNudge: true,
+        clearedBacklogToday: false,
+        snoozedThisSession: false,
+        backlogCandidates: [articleItem],
+      })
+    ).toBe("defer_until_play");
+
+    expect(
+      getVideoSelectionReadPolicy({
+        item: starredVideo,
+        selectedView: "all",
+        enableVideoBacklogNudge: false,
+        clearedBacklogToday: true,
+        snoozedThisSession: true,
+        backlogCandidates: [],
+      })
+    ).toBe("defer_until_play");
+
+    expect(
+      getVideoSelectionReadPolicy({
+        item: unsavedVideo,
+        selectedView: "unread",
+        enableVideoBacklogNudge: true,
+        clearedBacklogToday: false,
+        snoozedThisSession: false,
+        backlogCandidates: [articleItem],
+      })
+    ).toBe("defer_until_leave");
+
+    expect(
+      getVideoSelectionReadPolicy({
+        item: unsavedVideo,
+        selectedView: "unread",
+        enableVideoBacklogNudge: false,
+        clearedBacklogToday: false,
+        snoozedThisSession: false,
+        backlogCandidates: [articleItem],
+      })
+    ).toBe("immediate");
   });
 });

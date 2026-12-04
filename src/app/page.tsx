@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { FeedSidebar } from "@/components/FeedSidebar";
 import { ItemList } from "@/components/ItemList";
 import { ReaderView } from "@/components/ReaderView";
@@ -19,6 +19,7 @@ import {
   evaluateWipCapacity,
   getLocalDateKey,
   selectTriageZeroPivotItem,
+  getVideoSelectionReadPolicy,
 } from "@/lib/utils/backlog-nudges";
 import {
   AccessibilitySettings,
@@ -94,6 +95,16 @@ export default function HomePage() {
   const [wipCapPrompt, setWipCapPrompt] = useState<WipCapPromptState | null>(null);
   const [backlogClearedToday, setBacklogClearedToday] = useState<boolean>(false);
   const [videoNudgeSnoozed, setVideoNudgeSnoozed] = useState<boolean>(false);
+  const [pendingVideoDetour, setPendingVideoDetour] = useState<{
+    videoItemId: string;
+    videoTitle: string;
+    articleCandidate: BacklogCandidate;
+    returnView: View;
+    returnFeedId: string | null;
+    returnCategory: string | null;
+  } | null>(null);
+  const [autoPlayVideoId, setAutoPlayVideoId] = useState<string | null>(null);
+  const deferredUnsavedVideoRef = useRef<{ id: string; relatedIds: string[] } | null>(null);
 
   const backlogCandidates = useMemo(
     () => [...savedResearchItems, ...savedStarredItems],
@@ -533,7 +544,29 @@ export default function HomePage() {
     }
   };
 
+  const flushDeferredUnsavedVideo = useCallback(
+    (excludeId?: string) => {
+      const pending = deferredUnsavedVideoRef.current;
+      if (!pending || pending.id === excludeId) return;
+      deferredUnsavedVideoRef.current = null;
+      const idsToMark = Array.from(new Set([pending.id, ...pending.relatedIds]));
+      patchItem(idsToMark, { isRead: true })
+        .then(() => {
+          const markSet = new Set(idsToMark);
+          setItems((prev) => prev.map((it) => (markSet.has(it.id) ? { ...it, isRead: true } : it)));
+          refreshFeedsAndBoards();
+        })
+        .catch((err) => {
+          console.error("Failed to mark skipped video read", err);
+        });
+    },
+    [refreshFeedsAndBoards]
+  );
+
   const handleToggleRead = async (id: string, isRead: boolean, cascade: boolean = true) => {
+    if (deferredUnsavedVideoRef.current?.id === id) {
+      deferredUnsavedVideoRef.current = null;
+    }
     try {
       let idsToUpdate = [id];
 
@@ -571,6 +604,9 @@ export default function HomePage() {
   };
 
   const commitToggleStar = async (id: string, isStarred: boolean) => {
+    if (isStarred && deferredUnsavedVideoRef.current?.id === id) {
+      deferredUnsavedVideoRef.current = null;
+    }
     try {
       const targetItem =
         items.find((i) => i.id === id) ||
@@ -744,6 +780,51 @@ export default function HomePage() {
     setSelectedItemId(candidate.id);
   };
 
+  const handleStartVideoDetour = (
+    candidate: BacklogCandidate,
+    videoItem: { id: string; title: string }
+  ) => {
+    if (deferredUnsavedVideoRef.current?.id === videoItem.id) {
+      deferredUnsavedVideoRef.current = null;
+    }
+    setPendingVideoDetour({
+      videoItemId: videoItem.id,
+      videoTitle: videoItem.title,
+      articleCandidate: candidate,
+      returnView: selectedView,
+      returnFeedId: selectedFeedId,
+      returnCategory: selectedCategory,
+    });
+    handleSelectBacklogCandidate(candidate);
+  };
+
+  const handleCompleteVideoDetour = async (mode: "archive" | "keep") => {
+    const detour = pendingVideoDetour;
+    if (!detour) return;
+
+    markBacklogClearedToday();
+    setPendingVideoDetour(null);
+
+    if (mode === "archive") {
+      if (detour.articleCandidate.sourceQueue === "research_inbox") {
+        await handleDropBacklogCandidate(detour.articleCandidate);
+      } else {
+        if (!detour.articleCandidate.isRead) {
+          await handleToggleRead(detour.articleCandidate.id, true, false);
+        }
+        await commitToggleStar(detour.articleCandidate.id, false);
+      }
+    } else if (!detour.articleCandidate.isRead) {
+      await handleToggleRead(detour.articleCandidate.id, true, false);
+    }
+
+    setAutoPlayVideoId(detour.videoItemId);
+    setSelectedView(detour.returnView);
+    setSelectedFeedId(detour.returnFeedId);
+    setSelectedCategory(detour.returnCategory);
+    setSelectedItemId(detour.videoItemId);
+  };
+
   const handleDropBacklogCandidate = async (candidate: BacklogCandidate) => {
     const candidateUrl = candidate.url;
     markBacklogClearedToday();
@@ -899,27 +980,54 @@ export default function HomePage() {
     }
   };
 
+  const handleVideoPlay = useCallback(
+    (videoItemId: string) => {
+      if (deferredUnsavedVideoRef.current?.id === videoItemId) {
+        deferredUnsavedVideoRef.current = null;
+      }
+      const target = items.find((it) => it.id === videoItemId);
+      if (target && !target.isRead) {
+        handleToggleRead(videoItemId, true, false);
+      }
+    },
+    [items]
+  );
+
   // Opening an article marks it read, cascading to related stories if it is a cluster primary.
+  // Watch Later / starred videos wait until Play; unsaved nudged videos mark read when skipped/left.
   const handleSelectItem = (item: any, relatedStories?: any[]) => {
+    flushDeferredUnsavedVideo(item.id);
     setSelectedItemId(item.id);
+    const policy = getVideoSelectionReadPolicy({
+      item,
+      selectedView,
+      enableVideoBacklogNudge: a11ySettings.enableVideoBacklogNudge ?? true,
+      clearedBacklogToday: backlogClearedToday,
+      snoozedThisSession: videoNudgeSnoozed,
+      backlogCandidates,
+    });
     if (selectedView !== "reading_list") {
       const related =
         relatedStories || clusters.find((c) => c.primary.id === item.id)?.relatedStories || [];
       const unreadRelatedIds = related.filter((r: any) => !r.isRead).map((r: any) => r.id);
 
       if (!item.isRead || unreadRelatedIds.length > 0) {
-        const idsToMark = Array.from(new Set([item.id, ...unreadRelatedIds]));
-        patchItem(idsToMark, { isRead: true })
-          .then(() => {
-            const markSet = new Set(idsToMark);
-            setItems((prev) =>
-              prev.map((it) => (markSet.has(it.id) ? { ...it, isRead: true } : it))
-            );
-            refreshFeedsAndBoards();
-          })
-          .catch((err) => {
-            console.error("Failed to cascade mark read", err);
-          });
+        if (policy === "defer_until_leave") {
+          deferredUnsavedVideoRef.current = { id: item.id, relatedIds: unreadRelatedIds };
+        } else if (policy === "immediate") {
+          const idsToMark = Array.from(new Set([item.id, ...unreadRelatedIds]));
+          patchItem(idsToMark, { isRead: true })
+            .then(() => {
+              const markSet = new Set(idsToMark);
+              setItems((prev) =>
+                prev.map((it) => (markSet.has(it.id) ? { ...it, isRead: true } : it))
+              );
+              refreshFeedsAndBoards();
+            })
+            .catch((err) => {
+              console.error("Failed to cascade mark read", err);
+            });
+        }
       }
     }
   };
@@ -1035,6 +1143,7 @@ export default function HomePage() {
   };
 
   const selectView = (view: View, id?: string | null, category?: string | null) => {
+    flushDeferredUnsavedVideo();
     setSelectedView(view);
     setSelectedFeedId(id || null);
     setSelectedCategory(category || null);
@@ -1355,7 +1464,10 @@ export default function HomePage() {
                 onToggleStar={handleToggleStar}
                 onToggleWork={handleToggleWork}
                 onSaveToResearch={handleSaveToResearchWithCap}
-                onBack={() => setSelectedItemId(null)}
+                onBack={() => {
+                  flushDeferredUnsavedVideo();
+                  setSelectedItemId(null);
+                }}
                 onPrev={activeNavIndex > 0 || activeIndex > 0 ? handlePrev : undefined}
                 onNext={
                   (activeNavIndex >= 0 && activeNavIndex < currentNavItems.length - 1) ||
@@ -1390,6 +1502,20 @@ export default function HomePage() {
                 videoNudgeClearedToday={backlogClearedToday}
                 videoNudgeSnoozed={videoNudgeSnoozed}
                 onSnoozeVideoNudge={handleSnoozeVideoNudge}
+                onStartVideoDetour={handleStartVideoDetour}
+                pendingVideoDetour={
+                  pendingVideoDetour && activeItem?.id === pendingVideoDetour.articleCandidate.id
+                    ? {
+                        videoTitle: pendingVideoDetour.videoTitle,
+                        sourceQueue: pendingVideoDetour.articleCandidate.sourceQueue,
+                      }
+                    : null
+                }
+                onCompleteVideoDetour={handleCompleteVideoDetour}
+                onDismissVideoDetour={() => setPendingVideoDetour(null)}
+                onVideoPlay={handleVideoPlay}
+                autoPlayVideoId={autoPlayVideoId}
+                onAutoPlayConsumed={() => setAutoPlayVideoId(null)}
               />
             </div>
           </div>

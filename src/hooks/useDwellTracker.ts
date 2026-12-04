@@ -16,7 +16,8 @@ export interface TrackableArticle {
  * 4. Beacon / Keepalive Transport: Uses keepalive fetch so article transitions or closing tabs never drop time.
  * 5. Target Type Detection: Properly tags 'reading_list' vs 'feed_item'.
  */
-export function useDwellTracker(item: TrackableArticle | null) {
+export function useDwellTracker(item: TrackableArticle | null, options?: { paused?: boolean }) {
+  const paused = Boolean(options?.paused);
   const currentItemRef = useRef<TrackableArticle | null>(item);
   const activeSecondsRef = useRef<number>(0);
   const isIdleRef = useRef<boolean>(false);
@@ -28,7 +29,7 @@ export function useDwellTracker(item: TrackableArticle | null) {
     isIdleRef.current = false;
     lastActivityTimeRef.current = Date.now();
 
-    if (!item?.id) return;
+    if (!item?.id || paused) return;
 
     // Reset activity timestamp on user interaction
     const onUserActivity = () => {
@@ -102,5 +103,5 @@ export function useDwellTracker(item: TrackableArticle | null) {
         }
       } catch {}
     };
-  }, [item?.id]);
+  }, [item?.id, paused]);
 }

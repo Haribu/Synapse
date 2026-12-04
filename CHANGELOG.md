@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.3] - 2026-12-04
+
+### Added
+
+- **Closed-Loop Video Backlog Detour & Candidate Cycling (`src/components/ReaderView.tsx`, `src/app/page.tsx`):**
+  - Added an **Another** button on the pre-play YouTube nudge card to cycle through queued backlog articles without deleting them.
+  - Added a top and bottom **Backlog detour** return bar when jumping to a nudged article, offering 1-click **Done & Unstar/Remove · Play Video** and **Keep Saved · Play Video** actions that mark the article complete for the day, return to the original view/video, and immediately start playback.
+
+### Fixed
+
+- **Split Video Read Policy & Dwell Tracker Pause (`src/lib/utils/backlog-nudges.ts`, `src/hooks/useDwellTracker.ts`, `src/app/page.tsx`):**
+  - Added `getVideoSelectionReadPolicy` (`immediate`, `defer_until_play`, `defer_until_leave`) so Watch Later / starred videos stay unread until Play, while unsaved nudged videos in Triage/feeds stay unread when you star them or accept the detour yet automatically mark read when you skip/scroll past them (`flushDeferredUnsavedVideo`).
+  - Paused `useDwellTracker` while a video is gated behind the pre-play nudge so reading the nudge card never logs false video dwell telemetry, and moved video read-marking to playback start (`onVideoPlay`).
+  - Added unit tests for `getVideoSelectionReadPolicy` and `shouldDeferAutoMarkReadOnSelect` in `src/lib/utils/backlog-nudges.test.ts`.
+
 ## [1.6.2] - 2026-12-04
 
 ### Changed

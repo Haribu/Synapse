@@ -300,3 +300,54 @@ export function shouldShowVideoBacklogNudge(params: {
     params.candidate
   );
 }
+
+export type VideoSelectionReadPolicy = "immediate" | "defer_until_play" | "defer_until_leave";
+
+/**
+ * Classifies how clicking an item in a list should handle auto-marking it as read:
+ * - "defer_until_play": Watch Later / starred videos stay unread until Play or manual toggle.
+ * - "defer_until_leave": Unsaved videos showing the pre-play nudge stay unread until Play, detour,
+ *   star, or scrolling/navigating away (so skipped videos still clear from Triage).
+ * - "immediate": Text articles and non-nudged videos mark read immediately on open.
+ */
+export function getVideoSelectionReadPolicy(params: {
+  item: Pick<BacklogCandidate, "id" | "mediaType" | "videoId" | "url" | "isStarred">;
+  selectedView: string;
+  enableVideoBacklogNudge: boolean;
+  clearedBacklogToday: boolean;
+  snoozedThisSession: boolean;
+  backlogCandidates: BacklogCandidate[];
+}): VideoSelectionReadPolicy {
+  if (!isVideoCandidate(params.item)) return "immediate";
+  if (params.selectedView === "watch_later" || Boolean(params.item.isStarred)) {
+    return "defer_until_play";
+  }
+
+  const candidate = selectShortBacklogArticleForVideoNudge(params.backlogCandidates, {
+    excludeIds: [params.item.id],
+  });
+
+  const nudgeWillShow = shouldShowVideoBacklogNudge({
+    enabled: params.enableVideoBacklogNudge,
+    isVideoItem: true,
+    clearedBacklogToday: params.clearedBacklogToday,
+    snoozedThisSession: params.snoozedThisSession,
+    candidate,
+  });
+
+  return nudgeWillShow ? "defer_until_leave" : "immediate";
+}
+
+/**
+ * Determines whether clicking an item in a list should defer auto-marking it as read.
+ */
+export function shouldDeferAutoMarkReadOnSelect(params: {
+  item: Pick<BacklogCandidate, "id" | "mediaType" | "videoId" | "url" | "isStarred">;
+  selectedView: string;
+  enableVideoBacklogNudge: boolean;
+  clearedBacklogToday: boolean;
+  snoozedThisSession: boolean;
+  backlogCandidates: BacklogCandidate[];
+}): boolean {
+  return getVideoSelectionReadPolicy(params) !== "immediate";
+}

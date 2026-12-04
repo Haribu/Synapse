@@ -14,6 +14,7 @@ import {
   Play,
   BookOpen,
   Clock,
+  X,
 } from "lucide-react";
 import { decodeHtmlEntities } from "@/lib/utils/decode";
 import { cleanArticleHtml } from "@/lib/utils/clean-article";
@@ -21,6 +22,7 @@ import { marked } from "marked";
 import { AccessibilitySettings } from "@/lib/utils/accessibility";
 import {
   BacklogCandidate,
+  isVideoCandidate,
   selectShortBacklogArticleForVideoNudge,
   shouldShowVideoBacklogNudge,
 } from "@/lib/utils/backlog-nudges";
@@ -82,6 +84,19 @@ export interface ReaderViewProps {
   videoNudgeClearedToday?: boolean;
   videoNudgeSnoozed?: boolean;
   onSnoozeVideoNudge?: () => void;
+  onStartVideoDetour?: (
+    candidate: BacklogCandidate,
+    videoItem: { id: string; title: string }
+  ) => void;
+  pendingVideoDetour?: {
+    videoTitle: string;
+    sourceQueue?: BacklogCandidate["sourceQueue"];
+  } | null;
+  onCompleteVideoDetour?: (mode: "archive" | "keep") => void;
+  onDismissVideoDetour?: () => void;
+  onVideoPlay?: (itemId: string) => void;
+  autoPlayVideoId?: string | null;
+  onAutoPlayConsumed?: () => void;
   onSaveToResearch?: (payload: {
     url: string;
     title: string;
@@ -117,6 +132,13 @@ export function ReaderView({
   videoNudgeClearedToday,
   videoNudgeSnoozed,
   onSnoozeVideoNudge,
+  onStartVideoDetour,
+  pendingVideoDetour,
+  onCompleteVideoDetour,
+  onDismissVideoDetour,
+  onVideoPlay,
+  autoPlayVideoId,
+  onAutoPlayConsumed,
   onSaveToResearch,
 }: ReaderViewProps) {
   const [hydrating, setHydrating] = useState(false);
@@ -153,6 +175,7 @@ export function ReaderView({
   const [autoHydrateSuccess, setAutoHydrateSuccess] = useState<string | null>(null);
   const [lightboxImg, setLightboxImg] = useState<LightboxImage | null>(null);
   const [videoLoaded, setVideoLoaded] = useState<boolean>(false);
+  const [skippedNudgeIds, setSkippedNudgeIds] = useState<string[]>([]);
 
   // Responsive full content state
   const [currentFullHtml, setCurrentFullHtml] = useState<string | null>(
@@ -179,16 +202,44 @@ export function ReaderView({
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
 
-  // Track dwell time and classify engagement (<10s flick, 10-29s skim, >=30s read)
-  useDwellTracker(item);
+  const effectiveVideoId = item
+    ? item.mediaType === "video" || item.videoId
+      ? item.videoId ||
+        item.url?.match(
+          /(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+        )?.[1]
+      : item.url?.match(
+          /^(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+        )?.[1] || null
+    : null;
 
   const videoNudgeCandidate = useMemo(
     () =>
       selectShortBacklogArticleForVideoNudge(backlogCandidates ?? [], {
-        excludeIds: item ? [item.id] : [],
+        excludeIds: [...(item ? [item.id] : []), ...skippedNudgeIds],
       }),
-    [backlogCandidates, item?.id]
+    [backlogCandidates, item?.id, skippedNudgeIds]
   );
+
+  const hasAlternateNudgeCandidate = useMemo(() => {
+    if (!backlogCandidates || backlogCandidates.length <= 1) return false;
+    const textCount = backlogCandidates.filter(
+      (c) => (!item || c.id !== item.id) && !isVideoCandidate(c)
+    ).length;
+    return textCount > 1;
+  }, [backlogCandidates, item?.id]);
+
+  const showVideoNudge = shouldShowVideoBacklogNudge({
+    enabled: a11ySettings?.enableVideoBacklogNudge ?? true,
+    isVideoItem: Boolean(effectiveVideoId),
+    clearedBacklogToday: Boolean(videoNudgeClearedToday),
+    snoozedThisSession: Boolean(videoNudgeSnoozed),
+    candidate: videoNudgeCandidate,
+  });
+
+  // Track dwell time and classify engagement (<10s flick, 10-29s skim, >=30s read)
+  // Pause while gated behind the pre-play nudge so reading the nudge doesn't log fake video dwell
+  useDwellTracker(item, { paused: Boolean(showVideoNudge && !videoLoaded) });
 
   // Sync state when item changes
   useEffect(() => {
@@ -208,7 +259,7 @@ export function ReaderView({
     }
     if (prevItemIdRef.current !== item?.id) {
       setMobileBarsHidden(false);
-      setVideoLoaded(false);
+      setVideoLoaded(Boolean(item?.id && autoPlayVideoId === item.id));
       let savedTop = 0;
       if (typeof window !== "undefined" && item?.id) {
         try {
@@ -221,7 +272,22 @@ export function ReaderView({
       }
       prevItemIdRef.current = item?.id || null;
     }
-  }, [item?.id, item?.fullContentHtml, item?.isFullFetched, item?.userNotes, item?.tags]);
+  }, [
+    item?.id,
+    item?.fullContentHtml,
+    item?.isFullFetched,
+    item?.userNotes,
+    item?.tags,
+    autoPlayVideoId,
+  ]);
+
+  useEffect(() => {
+    if (item?.id && effectiveVideoId && autoPlayVideoId === item.id) {
+      setVideoLoaded(true);
+      onVideoPlay?.(item.id);
+      onAutoPlayConsumed?.();
+    }
+  }, [item?.id, effectiveVideoId, autoPlayVideoId, onVideoPlay, onAutoPlayConsumed]);
 
   const handleReaderScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -741,25 +807,21 @@ export function ReaderView({
     }
   };
 
-  // Only render top hero video player if this item is explicitly a video feed item or YouTube URL.
-  // Standard text articles with inline YouTube embeds retain their embeds in-situ.
-  const effectiveVideoId =
-    item.mediaType === "video" || item.videoId
-      ? item.videoId ||
-        item.url?.match(
-          /(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
-        )?.[1]
-      : item.url?.match(
-          /^(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
-        )?.[1] || null;
+  const handleStartVideoPlayback = () => {
+    setVideoLoaded(true);
+    if (item?.id) {
+      onVideoPlay?.(item.id);
+    }
+  };
 
-  const showVideoNudge = shouldShowVideoBacklogNudge({
-    enabled: a11ySettings?.enableVideoBacklogNudge ?? true,
-    isVideoItem: Boolean(effectiveVideoId),
-    clearedBacklogToday: Boolean(videoNudgeClearedToday),
-    snoozedThisSession: Boolean(videoNudgeSnoozed),
-    candidate: videoNudgeCandidate,
-  });
+  const handleCycleVideoNudge = () => {
+    if (!videoNudgeCandidate) return;
+    const nextSkipped = [...skippedNudgeIds, videoNudgeCandidate.id];
+    const nextCandidate = selectShortBacklogArticleForVideoNudge(backlogCandidates ?? [], {
+      excludeIds: [...(item ? [item.id] : []), ...nextSkipped],
+    });
+    setSkippedNudgeIds(nextCandidate ? nextSkipped : []);
+  };
 
   let displayHtml = cleanArticleHtml(currentFullHtml || item.snippet || "", item.title);
   const plainTextLen = displayHtml.replace(/<[^>]*>/g, "").trim().length;
@@ -1021,6 +1083,49 @@ export function ReaderView({
             </div>
           )}
 
+          {/* Pending Video Detour Bar (top) */}
+          {pendingVideoDetour && onCompleteVideoDetour && (
+            <div className="mb-6 p-3.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs animate-in fade-in">
+              <div className="flex items-start sm:items-center gap-2 min-w-0">
+                <Play className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+                <span className="text-slate-800 dark:text-slate-200 truncate">
+                  Backlog detour · Waiting video:{" "}
+                  <strong className="font-semibold">
+                    &ldquo;{decodeHtmlEntities(pendingVideoDetour.videoTitle)}&rdquo;
+                  </strong>
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onCompleteVideoDetour("archive")}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm transition-all active:scale-95 cursor-pointer"
+                >
+                  Done &amp;{" "}
+                  {pendingVideoDetour.sourceQueue === "research_inbox" ? "Remove" : "Unstar"} · Play
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCompleteVideoDetour("keep")}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-all active:scale-95 cursor-pointer"
+                >
+                  Keep Saved · Play
+                </button>
+                {onDismissVideoDetour && (
+                  <button
+                    type="button"
+                    onClick={onDismissVideoDetour}
+                    aria-label="Dismiss video detour bar"
+                    title="Dismiss"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Header Metadata */}
           <div className="mb-7 pb-6 border-b border-[var(--card-border)]">
             <div className="flex items-center gap-2 text-xs font-medium text-blue-600 dark:text-blue-400 mb-2.5 flex-wrap">
@@ -1217,7 +1322,14 @@ export function ReaderView({
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
                       <button
                         type="button"
-                        onClick={() => onSelectBacklogCandidate?.(videoNudgeCandidate)}
+                        onClick={() =>
+                          onStartVideoDetour
+                            ? onStartVideoDetour(videoNudgeCandidate, {
+                                id: item.id,
+                                title: item.title,
+                              })
+                            : onSelectBacklogCandidate?.(videoNudgeCandidate)
+                        }
                         className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm transition-all active:scale-95 cursor-pointer"
                       >
                         <BookOpen className="w-3.5 h-3.5" />
@@ -1228,13 +1340,25 @@ export function ReaderView({
                         type="button"
                         onClick={() => {
                           onSnoozeVideoNudge?.();
-                          setVideoLoaded(true);
+                          handleStartVideoPlayback();
                         }}
                         className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-slate-700 text-slate-100 border border-slate-700 transition-all active:scale-95 cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                         <span>Play video</span>
                       </button>
+
+                      {hasAlternateNudgeCandidate && (
+                        <button
+                          type="button"
+                          onClick={handleCycleVideoNudge}
+                          title="Suggest another saved article"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/90 border border-slate-700/80 transition-colors cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Another</span>
+                        </button>
+                      )}
 
                       {onDropBacklogCandidate && (
                         <button
@@ -1253,7 +1377,7 @@ export function ReaderView({
               ) : (
                 <button
                   type="button"
-                  onClick={() => setVideoLoaded(true)}
+                  onClick={handleStartVideoPlayback}
                   aria-label={`Play video: ${item.title}`}
                   className="group relative w-full h-full flex items-center justify-center bg-black cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
@@ -1361,6 +1485,58 @@ export function ReaderView({
             style={readerStyle}
             dangerouslySetInnerHTML={{ __html: displayHtml }}
           />
+
+          {/* Pending Video Detour Return Card (bottom, right above Post-Read) */}
+          {pendingVideoDetour && onCompleteVideoDetour && (
+            <div className="mt-10 mb-2 p-5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 shadow-sm space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-300">
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>Finished your backlog read? Return to your video</span>
+                  </div>
+                  <p className="text-xs text-slate-700 dark:text-slate-300">
+                    Waiting video:{" "}
+                    <strong className="font-semibold">
+                      &ldquo;{decodeHtmlEntities(pendingVideoDetour.videoTitle)}&rdquo;
+                    </strong>
+                  </p>
+                </div>
+                {onDismissVideoDetour && (
+                  <button
+                    type="button"
+                    onClick={onDismissVideoDetour}
+                    aria-label="Dismiss video detour card"
+                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onCompleteVideoDetour("archive")}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm transition-all active:scale-95 cursor-pointer"
+                >
+                  <CheckCircle className="w-3.5 h-3.5" />
+                  <span>
+                    Done &amp;{" "}
+                    {pendingVideoDetour.sourceQueue === "research_inbox" ? "Remove" : "Unstar"} ·
+                    Play Video
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCompleteVideoDetour("keep")}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-all active:scale-95 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>Keep Saved · Play Video</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Post-Read Personal Synthesis & Obsidian Frontmatter Tags */}
           <ReaderPostReadCard
