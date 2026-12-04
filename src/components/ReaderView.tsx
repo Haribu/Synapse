@@ -82,7 +82,6 @@ export interface ReaderViewProps {
   videoNudgeClearedToday?: boolean;
   videoNudgeSnoozed?: boolean;
   onSnoozeVideoNudge?: () => void;
-  isBacklogContext?: boolean;
   onSaveToResearch?: (payload: {
     url: string;
     title: string;
@@ -118,7 +117,6 @@ export function ReaderView({
   videoNudgeClearedToday,
   videoNudgeSnoozed,
   onSnoozeVideoNudge,
-  isBacklogContext,
   onSaveToResearch,
 }: ReaderViewProps) {
   const [hydrating, setHydrating] = useState(false);
@@ -755,11 +753,9 @@ export function ReaderView({
           /^(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
         )?.[1] || null;
 
-  const isSavedVideo = Boolean(item.isStarred) || Boolean(isBacklogContext);
   const showVideoNudge = shouldShowVideoBacklogNudge({
     enabled: a11ySettings?.enableVideoBacklogNudge ?? true,
     isVideoItem: Boolean(effectiveVideoId),
-    isSavedVideo,
     clearedBacklogToday: Boolean(videoNudgeClearedToday),
     snoozedThisSession: Boolean(videoNudgeSnoozed),
     candidate: videoNudgeCandidate,

@@ -1,7 +1,7 @@
 # Synapse — Private, AI-Native RSS++ Reader & Knowledge Engine
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Version: 1.6.1](https://img.shields.io/badge/Version-1.6.1-emerald.svg)](./package.json)
+[![Version: 1.6.2](https://img.shields.io/badge/Version-1.6.2-emerald.svg)](./package.json)
 [![CI](https://github.com/Haribu/synapse/actions/workflows/ci.yml/badge.svg)](https://github.com/Haribu/synapse/actions)
 [![Container](https://img.shields.io/badge/GHCR-ghcr.io%2Fharibu%2Fsynapse-blue)](https://github.com/Haribu/synapse/pkgs/container/synapse)
 [![MCP](https://img.shields.io/badge/MCP-Native_Server-8A2BE2)](./scripts/mcp-server.ts)
@@ -65,7 +65,7 @@ When you first launch Synapse, the interactive onboarding wizard guides you thro
 - **Warm Paper & Deep Obsidian Ink:** Low-glare palettes engineered for sustained reading comfort.
 - **Self-Hosted OpenDyslexic Typography:** Served locally (`@font-face`) with real-time controls for font sizing, line height, letter spacing, and column width.
 - **Active Dwell Attention Telemetry:** Accurately measures digested words against your reading speed (WPM) with page-visibility and 60-second inactivity watchdogs.
-- **Anti-Collector Backlog Digestion Engine:** Combats the "Collector's Fallacy" with a unified, expandable **Reading Queue** (`Deep Research` + `Starred Articles`, excluding videos), live WIP capacity caps (`count/cap`) with a "One-In, One-Out" swap modal, a daily **From Your Vault** spotlight pinned in Triage, a **Triage Zero Deep Read Pivot Card**, a toggleable **Pre-Play YouTube Backlog Nudge** on unsaved videos, and 14-day article half-life decay with 1-click **Bankruptcy Sweep** (protected by 5-second Undo).
+- **Anti-Collector Backlog Digestion Engine:** Combats the "Collector's Fallacy" with a unified, expandable **Reading Queue** (`Deep Research` + `Starred Articles`, excluding videos), live WIP capacity caps (`count/cap`) with a "One-In, One-Out" swap modal, a daily **From Your Vault** spotlight pinned in Triage, a **Triage Zero Deep Read Pivot Card**, a toggleable **Pre-Play YouTube Backlog Nudge** on YouTube videos (including Watch Later), and 14-day article half-life decay with 1-click **Bankruptcy Sweep** (protected by 5-second Undo).
 - **Knowledge Synthesis:** 1-click note export with YAML frontmatter directly into a mounted `/obsidian-vault`, or automatic fallback to browser `.md` downloads.
 
 ### 📱 Multi-Device PWA & Mobile Sync Experience

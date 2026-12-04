@@ -230,7 +230,8 @@ export function isVideoCandidate(
 
 /**
  * Selects the oldest short non-video backlog article (`<= maxReadingMinutes`) to pair with a
- * pre-play YouTube nudge. Breaks ties by shortest reading time, Research Inbox priority, then id.
+ * pre-play YouTube nudge. If no saved text article fits within `maxReadingMinutes`, falls back
+ * to the shortest saved text article so the nudge never vanishes silently.
  */
 export function selectShortBacklogArticleForVideoNudge(
   candidates: BacklogCandidate[],
@@ -246,15 +247,19 @@ export function selectShortBacklogArticleForVideoNudge(
   const nowMs = options.nowMs ?? Date.now();
   const excluded = new Set(options.excludeIds || []);
 
-  const eligible = candidates
+  const enriched = candidates
     .filter((c) => !excluded.has(c.id) && !isVideoCandidate(c))
     .map((c) => ({
       ...c,
       ageDays: getItemAgeDays(c, nowMs),
       readingMinutes: estimateItemReadingMinutes(c),
-    }))
-    .filter((c) => c.readingMinutes <= maxMinutes)
-    .sort((a, b) => {
+    }));
+
+  if (enriched.length === 0) return null;
+
+  const shortMatches = enriched.filter((c) => c.readingMinutes <= maxMinutes);
+  if (shortMatches.length > 0) {
+    shortMatches.sort((a, b) => {
       if (b.ageDays !== a.ageDays) return b.ageDays - a.ageDays;
       if (a.readingMinutes !== b.readingMinutes) return a.readingMinutes - b.readingMinutes;
       const aIsResearch = a.sourceQueue === "research_inbox" ? 1 : 0;
@@ -262,8 +267,19 @@ export function selectShortBacklogArticleForVideoNudge(
       if (bIsResearch !== aIsResearch) return bIsResearch - aIsResearch;
       return a.id.localeCompare(b.id);
     });
+    return shortMatches[0];
+  }
 
-  return eligible[0] || null;
+  enriched.sort((a, b) => {
+    if (a.readingMinutes !== b.readingMinutes) return a.readingMinutes - b.readingMinutes;
+    if (b.ageDays !== a.ageDays) return b.ageDays - a.ageDays;
+    const aIsResearch = a.sourceQueue === "research_inbox" ? 1 : 0;
+    const bIsResearch = b.sourceQueue === "research_inbox" ? 1 : 0;
+    if (bIsResearch !== aIsResearch) return bIsResearch - aIsResearch;
+    return a.id.localeCompare(b.id);
+  });
+
+  return enriched[0] || null;
 }
 
 /**
@@ -272,7 +288,6 @@ export function selectShortBacklogArticleForVideoNudge(
 export function shouldShowVideoBacklogNudge(params: {
   enabled: boolean;
   isVideoItem: boolean;
-  isSavedVideo: boolean;
   clearedBacklogToday: boolean;
   snoozedThisSession: boolean;
   candidate: BacklogCandidate | null;
@@ -280,7 +295,6 @@ export function shouldShowVideoBacklogNudge(params: {
   return Boolean(
     params.enabled &&
     params.isVideoItem &&
-    !params.isSavedVideo &&
     !params.clearedBacklogToday &&
     !params.snoozedThisSession &&
     params.candidate

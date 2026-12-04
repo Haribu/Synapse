@@ -163,10 +163,11 @@ describe("backlog-nudges utilities", () => {
     ).toBe(false);
   });
 
-  test("selectShortBacklogArticleForVideoNudge picks oldest short text read and excludes videos/long reads", () => {
+  test("selectShortBacklogArticleForVideoNudge prefers oldest short text read and falls back to shortest text read", () => {
     const short2Min = Array.from({ length: 460 }, () => "word").join(" ");
     const short4Min = Array.from({ length: 920 }, () => "word").join(" ");
-    const long10Min = Array.from({ length: 2300 }, () => "word").join(" ");
+    const long8Min = Array.from({ length: 1840 }, () => "word").join(" ");
+    const long15Min = Array.from({ length: 3450 }, () => "word").join(" ");
 
     const items: BacklogCandidate[] = [
       {
@@ -179,11 +180,19 @@ describe("backlog-nudges utilities", () => {
         sourceQueue: "watch_later",
       },
       {
-        id: "old-long",
-        title: "Old Long Essay",
-        url: "https://example.com/long",
-        fullContentMarkdown: long10Min,
-        publishedAt: new Date(NOW_MS - 15 * DAY_MS).toISOString(),
+        id: "old-long-15m",
+        title: "Old Long Essay 15m",
+        url: "https://example.com/long-15m",
+        fullContentMarkdown: long15Min,
+        publishedAt: new Date(NOW_MS - 18 * DAY_MS).toISOString(),
+        sourceQueue: "read_later",
+      },
+      {
+        id: "mid-long-8m",
+        title: "Mid Long Essay 8m",
+        url: "https://example.com/long-8m",
+        fullContentMarkdown: long8Min,
+        publishedAt: new Date(NOW_MS - 12 * DAY_MS).toISOString(),
         sourceQueue: "read_later",
       },
       {
@@ -225,15 +234,25 @@ describe("backlog-nudges utilities", () => {
 
     const customMax = selectShortBacklogArticleForVideoNudge(items, {
       nowMs: NOW_MS,
-      maxReadingMinutes: 12,
+      maxReadingMinutes: 16,
     });
-    expect(customMax?.id).toBe("old-long");
+    expect(customMax?.id).toBe("old-long-15m");
 
-    const noShortArticles = selectShortBacklogArticleForVideoNudge(
-      items.filter((i) => i.id === "old-video" || i.id === "old-long"),
+    // When no <= 5m articles exist, falls back to shortest saved text article (8m before 15m), never a video
+    const fallbackShortest = selectShortBacklogArticleForVideoNudge(
+      items.filter(
+        (i) => i.id === "old-video" || i.id === "old-long-15m" || i.id === "mid-long-8m"
+      ),
       { nowMs: NOW_MS }
     );
-    expect(noShortArticles).toBeNull();
+    expect(fallbackShortest?.id).toBe("mid-long-8m");
+    expect(fallbackShortest?.readingMinutes).toBe(8);
+
+    const videosOnly = selectShortBacklogArticleForVideoNudge(
+      items.filter((i) => i.id === "old-video"),
+      { nowMs: NOW_MS }
+    );
+    expect(videosOnly).toBeNull();
   });
 
   test("shouldShowVideoBacklogNudge enforces all gates", () => {
@@ -246,7 +265,6 @@ describe("backlog-nudges utilities", () => {
     const base = {
       enabled: true,
       isVideoItem: true,
-      isSavedVideo: false,
       clearedBacklogToday: false,
       snoozedThisSession: false,
       candidate,
@@ -255,7 +273,6 @@ describe("backlog-nudges utilities", () => {
     expect(shouldShowVideoBacklogNudge(base)).toBe(true);
     expect(shouldShowVideoBacklogNudge({ ...base, enabled: false })).toBe(false);
     expect(shouldShowVideoBacklogNudge({ ...base, isVideoItem: false })).toBe(false);
-    expect(shouldShowVideoBacklogNudge({ ...base, isSavedVideo: true })).toBe(false);
     expect(shouldShowVideoBacklogNudge({ ...base, clearedBacklogToday: true })).toBe(false);
     expect(shouldShowVideoBacklogNudge({ ...base, snoozedThisSession: true })).toBe(false);
     expect(shouldShowVideoBacklogNudge({ ...base, candidate: null })).toBe(false);

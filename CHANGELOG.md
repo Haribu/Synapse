@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.2] - 2026-12-04
+
+### Changed
+
+- **Pre-Play YouTube Backlog Nudge Scope & Fallback (`src/lib/utils/backlog-nudges.ts`, `src/components/ReaderView.tsx`, `src/app/page.tsx`):**
+  - Removed the saved-video / Watch Later exclusion so the pre-play backlog nudge triggers on **all** YouTube videos (including Watch Later) until you clear one saved text item for the day or snooze for the session.
+  - Softened `selectShortBacklogArticleForVideoNudge` so `<= 5 min` reads are preferred first, with automatic fallback to the shortest saved text article when only longer essays are queued.
+  - Updated unit tests in `src/lib/utils/backlog-nudges.test.ts` and documentation in `README.md`.
+
 ## [1.6.1] - 2026-12-04
 
 ### Fixed

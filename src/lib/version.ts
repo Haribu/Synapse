@@ -1,5 +1,5 @@
-export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || "1.6.1";
-export const GIT_COMMIT = process.env.NEXT_PUBLIC_GIT_COMMIT || "f6adab4";
+export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || "1.6.2";
+export const GIT_COMMIT = process.env.NEXT_PUBLIC_GIT_COMMIT || "30d94f5";
 export const BUILD_DATE = process.env.NEXT_PUBLIC_BUILD_DATE || "2026-12-04";
 export const COPYRIGHT_YEAR = "2026";
 export const COPYRIGHT_OWNER = "Harry McLaren";

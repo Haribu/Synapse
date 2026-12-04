@@ -1390,12 +1390,6 @@ export default function HomePage() {
                 videoNudgeClearedToday={backlogClearedToday}
                 videoNudgeSnoozed={videoNudgeSnoozed}
                 onSnoozeVideoNudge={handleSnoozeVideoNudge}
-                isBacklogContext={
-                  selectedView === "watch_later" ||
-                  selectedView === "starred" ||
-                  selectedView === "reading_list" ||
-                  selectedView === "reading_queue"
-                }
               />
             </div>
           </div>
