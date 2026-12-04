@@ -415,14 +415,8 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
     /^(?:By\s+)?\[?[\p{L}\s\.-]+\]?\((?:https?:\/\/[^\)]*\/authors?\/[^\)]*|\/authors?\/[^\)]*)\)\s*\n*/gimu,
     ""
   );
-  md = md.replace(
-    /^(?:\[?\d+\s*Comments?\]?(?:\([^\)]*\))?|\d+\s*Comments?)\s*\n*/gim,
-    ""
-  );
-  md = md.replace(
-    /^(?:Volume\s+\d+|Issue\s+\d+|Vol\.\s*\d+)[^\n]*\n*/gim,
-    ""
-  );
+  md = md.replace(/^(?:\[?\d+\s*Comments?\]?(?:\([^\)]*\))?|\d+\s*Comments?)\s*\n*/gim, "");
+  md = md.replace(/^(?:Volume\s+\d+|Issue\s+\d+|Vol\.\s*\d+)[^\n]*\n*/gim, "");
   md = md.replace(
     /(?:^|\n)(?:Image|Photo)?\s*(?:[A-Za-z0-9\s,\.-]+\s+)?\/\s+(?:Reuters|Getty Images|AP Photo|Alamy|AFP|AFP\s*\/\s*Getty Images|Bloomberg)\s*(?:\n|$)/gi,
     "\n"
@@ -739,6 +733,15 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
     ""
   );
   md = md.replace(/(?:^|\n)\[(?:Sign In|Subscribe|No,\s*Thanks|Sign Up)\]\([^\)]*\)\s*/gi, "\n");
+  md = md.replace(
+    /(?:^|\n)\s*Our editors[’'] top picks, delivered free to your inbox every Friday\.?\s*(?=\n|$)/gi,
+    ""
+  );
+  md = md.replace(/(?:^|\n)\s*Sign Up\s*(?=\n|$)/gi, "");
+  md = md.replace(
+    /(?:^|\n)\s*(?:[-*]\s+)?Note that when you provide your email address,[^\n]*newsletter subscription\.?\s*(?=\n|$)/gi,
+    ""
+  );
 
   // 15c. Strip Marginal Revolution RSS feed links, translation flags, and FeedBlitz widgets
   md = md.replace(/(?:^|\n)\*\s*\[RSS Feed\]\(https?:\/\/(?:feeds\.)?feedblitz\.com[^\)]*\)/gi, "");
@@ -848,13 +851,21 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
     /(?:^|\n)\[!\[Photo of [^\]]+\]\([^\)]*cdn\.arstechnica\.net[^\)]*\)\]\(https?:\/\/arstechnica\.com\/author\/[\s\S]*$/gi,
     ""
   );
-  md = md.replace(/(?:^|\n)(?:#{1,6}\s*)?Most Read\s*\n+(?:\s*\d+\.\s+|\s*\*\s+)\[!\[[\s\S]*$/gi, "");
+  md = md.replace(
+    /(?:^|\n)(?:#{1,6}\s*)?Most Read\s*\n+(?:\s*\d+\.\s+|\s*\*\s+)\[!\[[\s\S]*$/gi,
+    ""
+  );
 
   // 15p. Strip The Register tail tags, forum links, Google promos, and trailing story carousels
   md = md.replace(
     /(?:^|\n)(?:\*\s+)?\[[a-z0-9\s-]+\]\(https?:\/\/[^\)]*theregister\.com\/tag\/[^\)]*\)[\s\S]*$/gi,
     ""
   );
+
+  // 16. Repair missing whitespace before/after inline markdown links (e.g. "The Register[revealed](...) problems")
+  md = md.replace(/([A-Za-z0-9])(\[[A-Za-z0-9][^\]]*\]\(https?:\/\/[^)]+\))/g, "$1 $2");
+  md = md.replace(/(?<=[A-Za-z0-9])([_*])(\[[A-Za-z0-9][^\]]*\]\(https?:\/\/[^)]+\))/g, "$1 $2");
+  md = md.replace(/(\[[^\]]+\]\(https?:\/\/[^)]+\))([A-Za-z]{2,})/g, "$1 $2");
 
   return md.trim();
 }
@@ -865,7 +876,10 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
  */
 export function isGenericTitle(t?: string | null): boolean {
   if (!t || t.trim().length === 0) return true;
-  const clean = t.trim().toLowerCase().replace(/[^\w\s]/g, "");
+  const clean = t
+    .trim()
+    .toLowerCase()
+    .replace(/[^\w\s]/g, "");
   return (
     /^(?:read\s+more|continue\s+reading|link|here|source|article|full\s+article|website|view\s+more|read\s+full\s+article|click\s+here)$/i.test(
       clean
@@ -988,8 +1002,13 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
       "$1"
     )
     .replace(/<iframe\b([^>]*?)>/gi, (match, attrs) => {
-      if (/src=["']https:\/\/(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)\/embed\//i.test(attrs)) {
-        const cleanedAttrs = attrs.replace(/\bclass=["'][^"']*\b(?:absolute|fixed)\b[^"']*["']/gi, 'class="w-full h-full"');
+      if (
+        /src=["']https:\/\/(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)\/embed\//i.test(attrs)
+      ) {
+        const cleanedAttrs = attrs.replace(
+          /\bclass=["'][^"']*\b(?:absolute|fixed)\b[^"']*["']/gi,
+          'class="w-full h-full"'
+        );
         return `<iframe${cleanedAttrs}>`;
       }
       return match;
@@ -1165,7 +1184,10 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
           .map((m) => m[1].trim())
           .filter(Boolean);
         if (cells.length > 0) {
-          const joined = cells.join(", ").replace(/^\*\s+/, "").trim();
+          const joined = cells
+            .join(", ")
+            .replace(/^\*\s+/, "")
+            .trim();
           if (joined) bullets.push(`<li>${joined}</li>`);
         }
       }
@@ -1286,18 +1308,12 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
     /<p>\s*(?:<a[^>]*>)?\s*(?:Share|Save|Print|Download|Listen|Pocket|Copy link)(?:\s*<\/a>)?(?:\s*(?:\||\/)\s*(?:<a[^>]*>)?\s*(?:Share|Save|Print|Download|Listen|Pocket|Copy link)(?:\s*<\/a>)?)*\s*<\/p>/gi,
     ""
   );
-  html = html.replace(
-    /<p>\s*(?:<a[^>]*>)?\s*\d+\s*Comments?\s*(?:<\/a>)?\s*<\/p>/gi,
-    ""
-  );
+  html = html.replace(/<p>\s*(?:<a[^>]*>)?\s*\d+\s*Comments?\s*(?:<\/a>)?\s*<\/p>/gi, "");
   html = html.replace(
     /<p>\s*(?:<a[^>]*>)?\s*(?:Share|Save|Print|Download|Listen)(?:\s*<\/a>)?(?:\s*\|\s*(?:<a[^>]*>)?\s*(?:Share|Save|Print|Download|Listen)(?:\s*<\/a>)?)+\s*<\/p>/gi,
     ""
   );
-  html = html.replace(
-    /<p>\s*(?:Volume\s+\d+|Issue\s+\d+|Vol\.\s*\d+)[^<]*<\/p>/gi,
-    ""
-  );
+  html = html.replace(/<p>\s*(?:Volume\s+\d+|Issue\s+\d+|Vol\.\s*\d+)[^<]*<\/p>/gi, "");
 
   // 9f. Strip comment bubble icons, Ars Technica comment links, and visual/video ad containers
   html = html.replace(
@@ -1328,6 +1344,23 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
   html = html.replace(/<p>\s*\[?Listen to this article\]?[^<]*<\/p>/gi, "");
   html = html.replace(
     /<p>\s*(?:Stay informed on the world's most pressing challenges|Sign in or subscribe to read the full article|You have \d+ free articles? remaining|This one is on us)[\s\S]*?<\/p>/gi,
+    ""
+  );
+  html = html.replace(
+    /<p[^>]*>\s*Our editors[’'] top picks, delivered free to your inbox every Friday\.?\s*<\/p>/gi,
+    ""
+  );
+  html = html.replace(
+    /(?:\r?\n|<br\s*\/?>)+\s*Our editors[’'] top picks, delivered free to your inbox every Friday\.?\s*(?=<\/p>)/gi,
+    ""
+  );
+  html = html.replace(/<p[^>]*>\s*Sign Up\s*<\/p>/gi, "");
+  html = html.replace(
+    /<ul[^>]*>\s*<li[^>]*>\s*Note that when you provide your email address,[\s\S]*?newsletter subscription\.?\s*<\/li>\s*<\/ul>/gi,
+    ""
+  );
+  html = html.replace(
+    /<p[^>]*>\s*Note that when you provide your email address,[\s\S]*?newsletter subscription\.?\s*<\/p>/gi,
     ""
   );
 
@@ -1417,10 +1450,7 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
     /<div[^>]*(?:interpreter-logo|publication-logo|site-logo|brand-logo)[^>]*>[\s\S]*?<\/div>/gi,
     ""
   );
-  html = html.replace(
-    /<p>\s*Image(?:\s*\d+)?:\s*(?:The Interpreter|Lowy Institute)\s*<\/p>/gi,
-    ""
-  );
+  html = html.replace(/<p>\s*Image(?:\s*\d+)?:\s*(?:The Interpreter|Lowy Institute)\s*<\/p>/gi, "");
   html = html.replace(
     /<h[1-6][^>]*>\s*Newsletters\s*<\/h[1-6]>[\s\S]*?Subscribe to The Informer[\s\S]*?(?:<\/p>|<\/div>)/gi,
     ""
@@ -1621,25 +1651,48 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
 
   // 11b. Deduplicate consecutive identical paragraphs and redundant pullquotes
   html = html.replace(/<p[^>]*>([\s\S]*?)<\/p>\s*<p[^>]*>([\s\S]*?)<\/p>/gi, (match, p1, p2) => {
-    const text1 = p1.replace(/<[^>]+>/g, "").trim().toLowerCase().replace(/[^\w]/g, "");
-    const text2 = p2.replace(/<[^>]+>/g, "").trim().toLowerCase().replace(/[^\w]/g, "");
+    const text1 = p1
+      .replace(/<[^>]+>/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^\w]/g, "");
+    const text2 = p2
+      .replace(/<[^>]+>/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^\w]/g, "");
     if (
       text1.length > 30 &&
       (text1 === text2 ||
-        (Math.abs(text1.length - text2.length) < 15 && (text1.includes(text2) || text2.includes(text1))))
+        (Math.abs(text1.length - text2.length) < 15 &&
+          (text1.includes(text2) || text2.includes(text1))))
     ) {
       return `<p>${p1}</p>`;
     }
     return match;
   });
-  html = html.replace(/<p[^>]*>([\s\S]*?)<\/p>\s*<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, (match, p, bq) => {
-    const pText = p.replace(/<[^>]+>/g, "").trim().toLowerCase().replace(/[^\w]/g, "");
-    const bqText = bq.replace(/<[^>]+>/g, "").trim().toLowerCase().replace(/[^\w]/g, "");
-    if (pText.length > 30 && (pText === bqText || pText.includes(bqText) || bqText.includes(pText))) {
-      return `<p>${p}</p>`;
+  html = html.replace(
+    /<p[^>]*>([\s\S]*?)<\/p>\s*<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi,
+    (match, p, bq) => {
+      const pText = p
+        .replace(/<[^>]+>/g, "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^\w]/g, "");
+      const bqText = bq
+        .replace(/<[^>]+>/g, "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^\w]/g, "");
+      if (
+        pText.length > 30 &&
+        (pText === bqText || pText.includes(bqText) || bqText.includes(pText))
+      ) {
+        return `<p>${p}</p>`;
+      }
+      return match;
     }
-    return match;
-  });
+  );
 
   // 12. Strip tail boilerplate (What to read next / Related stories)
   const tailMatch = html.match(
@@ -1659,23 +1712,93 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
   html = html.replace(/<p>\s*All [Rr]ights [Rr]eserved\.?\s*<\/p>/gi, "");
   html = html.replace(/<p>\s*Foreign Affairs is published by [^<]+<\/p>/gi, "");
 
+  // 13b. Repair missing whitespace before/after inline HTML links (e.g. "The Register<a href=...>revealed</a> problems")
+  html = html.replace(/([A-Za-z0-9])(<a\b[^>]*>[A-Za-z0-9])/g, "$1 $2");
+  html = html.replace(/(<\/(?:em|i|strong|b|span)>)(<a\b[^>]*>[A-Za-z0-9])/gi, "$1 $2");
+  html = html.replace(/(<\/a>)([A-Za-z]{2,})/g, "$1 $2");
+
   // 14. Strict DOMPurify HTML sanitization (XSS defense)
   return DOMPurify.sanitize(html.trim(), {
     ALLOWED_TAGS: [
-      "p", "br", "b", "i", "strong", "em", "u", "s", "del", "ins", "mark",
-      "h1", "h2", "h3", "h4", "h5", "h6",
-      "ul", "ol", "li", "dl", "dt", "dd",
-      "blockquote", "pre", "code", "kbd", "samp", "hr",
-      "a", "img", "figure", "figcaption", "picture", "source",
-      "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption",
-      "div", "span", "section", "article", "details", "summary",
-      "sup", "sub", "abbr", "time", "iframe",
+      "p",
+      "br",
+      "b",
+      "i",
+      "strong",
+      "em",
+      "u",
+      "s",
+      "del",
+      "ins",
+      "mark",
+      "h1",
+      "h2",
+      "h3",
+      "h4",
+      "h5",
+      "h6",
+      "ul",
+      "ol",
+      "li",
+      "dl",
+      "dt",
+      "dd",
+      "blockquote",
+      "pre",
+      "code",
+      "kbd",
+      "samp",
+      "hr",
+      "a",
+      "img",
+      "figure",
+      "figcaption",
+      "picture",
+      "source",
+      "table",
+      "thead",
+      "tbody",
+      "tfoot",
+      "tr",
+      "th",
+      "td",
+      "caption",
+      "div",
+      "span",
+      "section",
+      "article",
+      "details",
+      "summary",
+      "sup",
+      "sub",
+      "abbr",
+      "time",
+      "iframe",
     ],
     ALLOWED_ATTR: [
-      "href", "target", "rel", "title", "alt", "src", "srcset", "sizes",
-      "width", "height", "class", "id", "loading", "decoding",
-      "colspan", "rowspan", "scope", "datetime", "open",
-      "referrerpolicy", "allow", "allowfullscreen", "frameborder",
+      "href",
+      "target",
+      "rel",
+      "title",
+      "alt",
+      "src",
+      "srcset",
+      "sizes",
+      "width",
+      "height",
+      "class",
+      "id",
+      "loading",
+      "decoding",
+      "colspan",
+      "rowspan",
+      "scope",
+      "datetime",
+      "open",
+      "referrerpolicy",
+      "allow",
+      "allowfullscreen",
+      "frameborder",
     ],
     ALLOW_DATA_ATTR: false,
   });

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.4] - 2026-12-04
+
+### Fixed
+
+- **Labrador CMS HTML Title Cleanup (`src/lib/utils/decode.ts`, `src/lib/services/feed-fetcher.ts`, `src/lib/services/sync-engine.ts`, `src/components/ItemList.tsx`, `src/components/ReaderView.tsx`, `src/components/WipCapModal.tsx`):**
+  - Added `cleanArticleTitle` to strip stray inline HTML tags (such as Labrador CMS `<span data-lab-...>` wrappers in The Register RSS titles) while decoding HTML entities and preserving non-tag `<` comparisons.
+  - Wired `cleanArticleTitle` across RSS/Atom ingestion, UI title renders, and startup database rehydration (`feed_items` and `reading_list`).
+- **Foreign Affairs Inline Newsletter Signup Block (`src/lib/utils/clean-article.ts`):**
+  - Stripped Foreign Affairs' inline `"Our editors’ top picks, delivered free to your inbox every Friday."` / `Sign Up` / `"Note that when you provide your email address..."` newsletter capture block in both `cleanArticleHtml` and `cleanArticleMarkdown`.
+- **Inline Link Whitespace Repair (`src/lib/utils/clean-article.ts`):**
+  - Restored missing whitespace before and after inline HTML `<a>` and Markdown `[text](url)` links (e.g., `The Register<a ...>revealed</a> problems`) while preserving plural links (`APIs`) and parenthesized links.
+  - Added regression unit tests in `src/lib/utils/clean-article.test.ts`.
+
 ## [1.6.3] - 2026-12-04
 
 ### Added

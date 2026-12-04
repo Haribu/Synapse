@@ -3,7 +3,7 @@
 import React from "react";
 import { AlertTriangle, ArrowRight, BookOpen, Bookmark, Clock, Trash2, X } from "lucide-react";
 import { BacklogCandidate } from "@/lib/utils/backlog-nudges";
-import { decodeHtmlEntities } from "@/lib/utils/decode";
+import { cleanArticleTitle } from "@/lib/utils/decode";
 
 export interface WipCapPromptState {
   queueType: "read_later" | "research_inbox";
@@ -72,7 +72,7 @@ export function WipCapModal({ promptState, onClose }: WipCapModalProps) {
           <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             You&apos;re saving{" "}
             <strong className="text-slate-900 dark:text-white">
-              &ldquo;{decodeHtmlEntities(promptState.pendingTitle).slice(0, 80)}&rdquo;
+              &ldquo;{cleanArticleTitle(promptState.pendingTitle).slice(0, 80)}&rdquo;
             </strong>
             , but your <strong>{promptState.queueLabel}</strong> is at its{" "}
             <span className="font-mono font-bold">
@@ -97,7 +97,7 @@ export function WipCapModal({ promptState, onClose }: WipCapModalProps) {
                 </span>
               </div>
               <div className="text-xs font-semibold text-slate-900 dark:text-white line-clamp-2">
-                {decodeHtmlEntities(oldest.title)}
+                {cleanArticleTitle(oldest.title)}
               </div>
               {oldest.feedTitle && (
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">

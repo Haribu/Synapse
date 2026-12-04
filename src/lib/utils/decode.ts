@@ -77,3 +77,16 @@ export function decodeHtmlEntities(str?: any): string {
 
   return s;
 }
+
+/**
+ * Decodes HTML entities and strips stray inline HTML markup (e.g. Labrador CMS `<span>` tags)
+ * from article titles while preserving non-tag comparisons like `a < 5`.
+ */
+export function cleanArticleTitle(str?: any): string {
+  const decoded = decodeHtmlEntities(str);
+  if (!decoded) return "";
+  return decoded
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}

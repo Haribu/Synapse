@@ -97,9 +97,11 @@ describe("cleanArticleHtml - Cross-Site Scripting (XSS) & Active Content Sanitiz
     const cleaned = cleanArticleHtml(input);
 
     expect(cleaned).toContain('<div class="relative"><iframe');
-    expect(cleaned).toContain('src="https://www.youtube.com/embed/uJqaGLmZpGo?start=0&amp;wmode=transparent"');
+    expect(cleaned).toContain(
+      'src="https://www.youtube.com/embed/uJqaGLmZpGo?start=0&amp;wmode=transparent"'
+    );
     expect(cleaned).toContain('referrerpolicy="strict-origin-when-cross-origin"></iframe>');
-    expect(cleaned).not.toContain('> referrerpolicy=');
+    expect(cleaned).not.toContain("> referrerpolicy=");
     expect(cleaned).not.toContain('"> referrerpolicy=');
   });
 
@@ -129,8 +131,14 @@ describe("cleanArticleMarkdown & cleanArticleHtml - Malwarebytes / Kadence CSS &
 
 Use **Malwarebytes Scam Guard** to check links. [Try it free →](https://www.malwarebytes.com/scam-guard)`;
 
-    const cleanedHtml = cleanArticleHtml(rawHtml, "AI Halloween videos: Who’s getting your photos?");
-    const cleanedMd = cleanArticleMarkdown(rawMd, "AI Halloween videos: Who’s getting your photos?");
+    const cleanedHtml = cleanArticleHtml(
+      rawHtml,
+      "AI Halloween videos: Who’s getting your photos?"
+    );
+    const cleanedMd = cleanArticleMarkdown(
+      rawMd,
+      "AI Halloween videos: Who’s getting your photos?"
+    );
     const snippet = extractSnippet(rawHtml, rawHtml);
 
     expect(cleanedHtml).not.toContain(".kt-inside-inner-col");
@@ -166,7 +174,10 @@ Listen Copy link
 
 Pacific women are on the front lines of climate adaptation across the region.`;
 
-    const cleaned = cleanArticleMarkdown(input, "Pacific women are already doing the work. COP31 must back them");
+    const cleaned = cleanArticleMarkdown(
+      input,
+      "Pacific women are already doing the work. COP31 must back them"
+    );
 
     expect(cleaned).not.toContain("![The Interpreter]");
     expect(cleaned).not.toContain("Image 4: The Interpreter");
@@ -285,23 +296,36 @@ Ok, got it`;
     const cleanedMd = cleanArticleMarkdown(rawMd, "Inequality in Equal Land");
 
     expect(cleanedHtml).toContain('referrerpolicy="no-referrer"');
-    expect(cleanedHtml).not.toContain("marginalrevolution.com/wp-content/uploads/2026/10/us-household-median-net-worth-by-age-2024-3.webp");
-    expect(cleanedHtml).toContain("adamnash.blog/wp-content/uploads/2026/10/us-household-median-net-worth-by-age-2024-3.jpg");
+    expect(cleanedHtml).not.toContain(
+      "marginalrevolution.com/wp-content/uploads/2026/10/us-household-median-net-worth-by-age-2024-3.webp"
+    );
+    expect(cleanedHtml).toContain(
+      "adamnash.blog/wp-content/uploads/2026/10/us-household-median-net-worth-by-age-2024-3.jpg"
+    );
 
-    expect(cleanedMd).not.toContain("marginalrevolution.com/wp-content/uploads/2026/10/us-household-median-net-worth-by-age-2024-3.webp");
-    expect(cleanedMd).toContain("adamnash.blog/wp-content/uploads/2026/10/us-household-median-net-worth-by-age-2024-3.jpg");
+    expect(cleanedMd).not.toContain(
+      "marginalrevolution.com/wp-content/uploads/2026/10/us-household-median-net-worth-by-age-2024-3.webp"
+    );
+    expect(cleanedMd).toContain(
+      "adamnash.blog/wp-content/uploads/2026/10/us-household-median-net-worth-by-age-2024-3.jpg"
+    );
   });
 
   it("unwraps ars-video-container and neutralizes absolute positioning on YouTube iframes (Bug 30/10/2026)", () => {
     const rawHtml = `<div class="ars-video-container"><div class="relative"><iframe class="absolute inset-0" src="https://www.youtube.com/embed/dQw4w9WgXcQ" allowfullscreen=""></iframe></div></div>
 <p>Staff members share their favourite memories of Patrick Stewart.</p>`;
 
-    const cleanedHtml = cleanArticleHtml(rawHtml, "Oh captain, our captain: Ars staff remembers Patrick Stewart");
+    const cleanedHtml = cleanArticleHtml(
+      rawHtml,
+      "Oh captain, our captain: Ars staff remembers Patrick Stewart"
+    );
 
     expect(cleanedHtml).not.toContain("ars-video-container");
     expect(cleanedHtml).not.toContain('class="absolute inset-0"');
     expect(cleanedHtml).toContain('src="https://www.youtube.com/embed/dQw4w9WgXcQ"');
-    expect(cleanedHtml).toContain("Staff members share their favourite memories of Patrick Stewart.");
+    expect(cleanedHtml).toContain(
+      "Staff members share their favourite memories of Patrick Stewart."
+    );
   });
 
   it("strips leading newsletter sponsored blocks and sponsor banner images (Bug 31/10/2026)", () => {
@@ -325,11 +349,15 @@ When Pepsi acquired Poppi, everyone celebrated the $300M earnout. But accounting
 
     expect(cleanedMd).not.toContain("brex-banner.png");
     expect(cleanedMd).not.toContain("brought to you by");
-    expect(cleanedMd).toContain("When Pepsi acquired Poppi, everyone celebrated the $300M earnout.");
+    expect(cleanedMd).toContain(
+      "When Pepsi acquired Poppi, everyone celebrated the $300M earnout."
+    );
 
     expect(cleanedHtml).not.toContain("brex-banner.png");
     expect(cleanedHtml).not.toContain("brought to you by");
-    expect(cleanedHtml).toContain("When Pepsi acquired Poppi, everyone celebrated the $300M earnout.");
+    expect(cleanedHtml).toContain(
+      "When Pepsi acquired Poppi, everyone celebrated the $300M earnout."
+    );
   });
 
   it("strips Foreign Affairs leading front matter (author byline, comments count, share/print action bars) (Bug 31/10/2026)", () => {
@@ -358,13 +386,17 @@ Despite battlefield setbacks, the Kremlin believes its endurance will outlast We
     expect(cleanedMd).not.toContain("14 Comments");
     expect(cleanedMd).not.toContain("Share | Save | Print");
     expect(cleanedMd).not.toContain("Volume 104");
-    expect(cleanedMd).toContain("Despite battlefield setbacks, the Kremlin believes its endurance will outlast Western resolve.");
+    expect(cleanedMd).toContain(
+      "Despite battlefield setbacks, the Kremlin believes its endurance will outlast Western resolve."
+    );
 
     expect(cleanedHtml).not.toContain("Michael McFaul");
     expect(cleanedHtml).not.toContain("14 Comments");
     expect(cleanedHtml).not.toContain("Share");
     expect(cleanedHtml).not.toContain("Volume 104");
-    expect(cleanedHtml).toContain("Despite battlefield setbacks, the Kremlin believes its endurance will outlast Western resolve.");
+    expect(cleanedHtml).toContain(
+      "Despite battlefield setbacks, the Kremlin believes its endurance will outlast Western resolve."
+    );
   });
 
   it("strips The Register front matter (byline, forum comments, timestamp, Google promo, READ MORE list) and tail tags (Bug 03/11/2026)", () => {
@@ -400,8 +432,14 @@ The outputs of AI models are the result of a complex interplay between neurons, 
 <p>The outputs of AI models are the result of a complex interplay between neurons, weights, training, and inference.</p>
 <p><a href="https://www.theregister.com/tag/mit">mit</a><a href="https://www.theregister.com/tag/ai">ai</a><a href="https://forums.theregister.com/forum/all/2026/11/03/20263/">0</a></p>`;
 
-    const cleanedMd = cleanArticleMarkdown(rawMd, "Forget retraining - AI can now tweak another AI's weights");
-    const cleanedHtml = cleanArticleHtml(rawHtml, "Forget retraining - AI can now tweak another AI's weights");
+    const cleanedMd = cleanArticleMarkdown(
+      rawMd,
+      "Forget retraining - AI can now tweak another AI's weights"
+    );
+    const cleanedHtml = cleanArticleHtml(
+      rawHtml,
+      "Forget retraining - AI can now tweak another AI's weights"
+    );
 
     expect(cleanedMd).not.toContain("Thomas Claburn");
     expect(cleanedMd).not.toContain("AI AND SOFTWARE REPORTER");
@@ -410,7 +448,9 @@ The outputs of AI models are the result of a complex interplay between neurons, 
     expect(cleanedMd).not.toContain("Make us preferred on Google");
     expect(cleanedMd).not.toContain("READ MORE");
     expect(cleanedMd).not.toContain("theregister.com/tag/");
-    expect(cleanedMd).toContain("The outputs of AI models are the result of a complex interplay between neurons, weights, training, and inference.");
+    expect(cleanedMd).toContain(
+      "The outputs of AI models are the result of a complex interplay between neurons, weights, training, and inference."
+    );
 
     expect(cleanedHtml).not.toContain("Thomas Claburn");
     expect(cleanedHtml).not.toContain("forums.theregister.com");
@@ -418,7 +458,9 @@ The outputs of AI models are the result of a complex interplay between neurons, 
     expect(cleanedHtml).not.toContain("Make us preferred on Google");
     expect(cleanedHtml).not.toContain("READ MORE");
     expect(cleanedHtml).not.toContain("theregister.com/tag/");
-    expect(cleanedHtml).toContain("The outputs of AI models are the result of a complex interplay between neurons, weights, training, and inference.");
+    expect(cleanedHtml).toContain(
+      "The outputs of AI models are the result of a complex interplay between neurons, weights, training, and inference."
+    );
   });
 
   it("strips The Register author headshots and inline bylines (Bug 09/11/2026)", () => {
@@ -431,8 +473,14 @@ The worst of the patchpocalypse may be behind us, according to Linus Torvalds.`;
 <p><img src="https://image.theregister.com/5299461.webp?imageId=5299461&amp;x=0.00&amp;y=6.18&amp;cropw=100.00&amp;croph=66.89&amp;width=360&amp;height=360" alt="Image 4: Simon Sharwood, Reg APAC editor" referrerpolicy="no-referrer">Simon Sharwood<a href="https://www.theregister.com/author/simon-sharwood">Simon Sharwood</a>APAC Editor
 The worst of the patchpocalypse may be behind us, according to Linus Torvalds.</p>`;
 
-    const cleanedMd = cleanArticleMarkdown(rawMd, "Linus Torvalds sees signs AI-prompted patch flood has peaked");
-    const cleanedHtml = cleanArticleHtml(rawHtml, "Linus Torvalds sees signs AI-prompted patch flood has peaked");
+    const cleanedMd = cleanArticleMarkdown(
+      rawMd,
+      "Linus Torvalds sees signs AI-prompted patch flood has peaked"
+    );
+    const cleanedHtml = cleanArticleHtml(
+      rawHtml,
+      "Linus Torvalds sees signs AI-prompted patch flood has peaked"
+    );
 
     expect(cleanedMd).not.toContain("Simon Sharwood");
     expect(cleanedMd).not.toContain("Reg APAC editor");
@@ -474,8 +522,14 @@ After nearly thirty years of complaints from furious PC gamers who accidentally 
 </ul>
 <p>After nearly thirty years of complaints from furious PC gamers who accidentally hit Shift five times, Microsoft is finally fixing Sticky Keys.</p>`;
 
-    const cleanedMd = cleanArticleMarkdown(rawMd, "Microsoft takes three decades to make Sticky Keys less sticky");
-    const cleanedHtml = cleanArticleHtml(rawHtml, "Microsoft takes three decades to make Sticky Keys less sticky");
+    const cleanedMd = cleanArticleMarkdown(
+      rawMd,
+      "Microsoft takes three decades to make Sticky Keys less sticky"
+    );
+    const cleanedHtml = cleanArticleHtml(
+      rawHtml,
+      "Microsoft takes three decades to make Sticky Keys less sticky"
+    );
 
     expect(cleanedMd).not.toContain("READ MORE");
     expect(cleanedMd).not.toContain("Sticky Keys shortcut behavior");
@@ -493,8 +547,14 @@ Tech leaders often find themselves trapped in echo chambers of their own making.
     const rawHtml = `<p><img src="https://lavx.hu/assets/images/authors/alex-avatar.jpg" alt="Author headshot of Alex" /></p>
 <p>Tech leaders often find themselves trapped in echo chambers of their own making.</p>`;
 
-    const cleanedMd = cleanArticleMarkdown(rawMd, "AI echo chambers and sanity in tech leadership: Three case studies");
-    const cleanedHtml = cleanArticleHtml(rawHtml, "AI echo chambers and sanity in tech leadership: Three case studies");
+    const cleanedMd = cleanArticleMarkdown(
+      rawMd,
+      "AI echo chambers and sanity in tech leadership: Three case studies"
+    );
+    const cleanedHtml = cleanArticleHtml(
+      rawHtml,
+      "AI echo chambers and sanity in tech leadership: Three case studies"
+    );
 
     expect(cleanedMd).not.toContain("alex-avatar.jpg");
     expect(cleanedMd).not.toContain("Author headshot");
@@ -537,14 +597,18 @@ JESÚS FERNÁNDEZ-VILLAVERDE is Professor of Economics at the University of Penn
     expect(cleanedMd).not.toContain("Audio: Listen");
     expect(cleanedMd).not.toContain("Share | Save | Print");
     expect(cleanedMd).not.toContain("Professor of Economics at the University of Pennsylvania");
-    expect(cleanedMd).toContain("Children have transitioned from economic necessities into luxury goods in modern societies.");
+    expect(cleanedMd).toContain(
+      "Children have transitioned from economic necessities into luxury goods in modern societies."
+    );
 
     expect(cleanedHtml).not.toContain("November/December 2024");
     expect(cleanedHtml).not.toContain("Published on October 22");
     expect(cleanedHtml).not.toContain("Jesús Fernández-Villaverde");
     expect(cleanedHtml).not.toContain("Audio: Listen");
     expect(cleanedHtml).not.toContain("Share");
-    expect(cleanedHtml).toContain("Children have transitioned from economic necessities into luxury goods in modern societies.");
+    expect(cleanedHtml).toContain(
+      "Children have transitioned from economic necessities into luxury goods in modern societies."
+    );
   });
 
   it("strips The Register bold/plain 'READ MORE' front matter with bulleted links (Bug 12/11/2026 - Sticky Keys)", () => {
@@ -560,8 +624,14 @@ After nearly thirty years of complaints from furious PC gamers, Microsoft is fin
 <p><a href="https://www.theregister.com/2026/11/07/accessibility_complaints/">Microsoft addresses accessibility prompt complaints</a></p>
 <p>After nearly thirty years of complaints from furious PC gamers, Microsoft is finally fixing Sticky Keys.</p>`;
 
-    const cleanedMd = cleanArticleMarkdown(rawMd, "Microsoft takes three decades to make Sticky Keys less sticky");
-    const cleanedHtml = cleanArticleHtml(rawHtml, "Microsoft takes three decades to make Sticky Keys less sticky");
+    const cleanedMd = cleanArticleMarkdown(
+      rawMd,
+      "Microsoft takes three decades to make Sticky Keys less sticky"
+    );
+    const cleanedHtml = cleanArticleHtml(
+      rawHtml,
+      "Microsoft takes three decades to make Sticky Keys less sticky"
+    );
 
     expect(cleanedMd).not.toContain("READ MORE");
     expect(cleanedMd).not.toContain("Sticky Keys shortcut behavior");
@@ -625,9 +695,14 @@ United Airlines has become the latest company to slap restrictions on unauthoriz
 *   The attackers scanned the internet for exposed PLCs, connected without authentication, and altered setpoints.
 *   Defenders should enforce network segmentation, require multi-factor authentication, and monitor ICS protocols.`;
 
-    const cleaned = cleanArticleMarkdown(bulletProse, "Federal Agencies Warn of Ongoing PLC Exploitation");
+    const cleaned = cleanArticleMarkdown(
+      bulletProse,
+      "Federal Agencies Warn of Ongoing PLC Exploitation"
+    );
     expect(cleaned).not.toContain("| --- |");
-    expect(cleaned).toContain("*   Multiple federal agencies updated their joint CISA advisory, warning that attackers manipulated operator displays.");
+    expect(cleaned).toContain(
+      "*   Multiple federal agencies updated their joint CISA advisory, warning that attackers manipulated operator displays."
+    );
 
     const previouslyCorruptedBullets = `## Key takeaways
 
@@ -635,9 +710,14 @@ United Airlines has become the latest company to slap restrictions on unauthoriz
 | --- | --- |
 | *   The attackers scanned the internet for exposed PLCs | connected without authentication. |`;
 
-    const repaired = cleanArticleMarkdown(previouslyCorruptedBullets, "Federal Agencies Warn of Ongoing PLC Exploitation");
+    const repaired = cleanArticleMarkdown(
+      previouslyCorruptedBullets,
+      "Federal Agencies Warn of Ongoing PLC Exploitation"
+    );
     expect(repaired).not.toContain("| --- |");
-    expect(repaired).toContain("*   Multiple federal agencies updated their joint CISA advisory, warning that attackers manipulated operator displays.");
+    expect(repaired).toContain(
+      "*   Multiple federal agencies updated their joint CISA advisory, warning that attackers manipulated operator displays."
+    );
   });
 
   it("strips Foreign Affairs Topics & Regions, More by Author, and trailing promo card blocks", () => {
@@ -725,5 +805,77 @@ Ship fast without letting scanner noise set the agenda. Get 4 practical resource
     expect(cleanedHtml).toContain("Offsec Harness Index");
     expect(cleanedHtml).not.toContain("Secure Software Delivery Toolkit");
     expect(cleanedHtml).not.toContain("VendorX Cloud Scanner");
+  });
+
+  it("cleanArticleTitle strips Labrador CMS span tags while preserving entities and comparisons", async () => {
+    const { cleanArticleTitle } = await import("./decode");
+
+    expect(
+      cleanArticleTitle(
+        '<span data-lab-text_size_desktop="44" class="t44">UK social security system</span> restores Universal Credit, but cyberattack recovery drags on'
+      )
+    ).toBe(
+      "UK social security system restores Universal Credit, but cyberattack recovery drags on"
+    );
+
+    expect(
+      cleanArticleTitle(
+        'Network operator RETN sues US government, alleging ban relies on <span data-lab-font_weight_desktop="font-weight-bold" class="font-weight-bold m-font-weight-bold">REDACTED</span> and big mistakes'
+      )
+    ).toBe(
+      "Network operator RETN sues US government, alleging ban relies on REDACTED and big mistakes"
+    );
+
+    expect(cleanArticleTitle("CrowdStrike Named a Leader &trade; with latency < 5ms")).toBe(
+      "CrowdStrike Named a Leader ™ with latency < 5ms"
+    );
+  });
+
+  it("strips Foreign Affairs inline newsletter signup block and repairs inline link spacing", () => {
+    const rawHtml = `<p>There is little hope that they will agree to a binding treaty to pace AI development, at least right now.
+Our editors’ top picks, delivered free to your inbox every Friday.</p>
+<p>Sign Up</p>
+<ul>
+<li>Note that when you provide your email address, the <em>Foreign Affairs</em><a href="https://www.foreignaffairs.com/privacy-policy">Privacy Policy</a> and <a href="https://www.foreignaffairs.com/terms-use">Terms of Use</a> will apply to your newsletter subscription.</li>
+</ul>
+<p>The Register<a href="https://www.theregister.com/1">revealed</a> problems with <a href="https://example.com/api">API</a>s and (<a href="https://example.com/ref">source</a>).</p>
+<p><em>Foreign Affairs</em><a href="https://www.foreignaffairs.com/1">reported</a>earlier today.</p>`;
+
+    const cleanedHtml = cleanArticleHtml(rawHtml, "How to Slow the AI Race");
+    expect(cleanedHtml).toContain("binding treaty to pace AI development, at least right now.");
+    expect(cleanedHtml).not.toContain("Our editors’ top picks");
+    expect(cleanedHtml).not.toContain("Sign Up");
+    expect(cleanedHtml).not.toContain("Note that when you provide your email address");
+    expect(cleanedHtml).toContain(
+      'The Register <a href="https://www.theregister.com/1">revealed</a> problems'
+    );
+    expect(cleanedHtml).toContain('<a href="https://example.com/api">API</a>s');
+    expect(cleanedHtml).toContain('(<a href="https://example.com/ref">source</a>)');
+    expect(cleanedHtml).toContain(
+      '<em>Foreign Affairs</em> <a href="https://www.foreignaffairs.com/1">reported</a> earlier today.'
+    );
+
+    const rawMd = `There is little hope that they will agree to a binding treaty to pace AI development, at least right now.
+Our editors’ top picks, delivered free to your inbox every Friday.
+
+Sign Up
+
+* Note that when you provide your email address, the _Foreign Affairs_[Privacy Policy](https://www.foreignaffairs.com/privacy-policy) and [Terms of Use](https://www.foreignaffairs.com/terms-use) will apply to your newsletter subscription.
+
+The Register[revealed](https://www.theregister.com/1)problems with [API](https://example.com/api)s and ([source](https://example.com/ref)).
+
+_Foreign Affairs_[reported](https://www.foreignaffairs.com/1)earlier today.`;
+
+    const cleanedMd = cleanArticleMarkdown(rawMd, "How to Slow the AI Race");
+    expect(cleanedMd).toContain("binding treaty to pace AI development, at least right now.");
+    expect(cleanedMd).not.toContain("Our editors’ top picks");
+    expect(cleanedMd).not.toContain("Sign Up");
+    expect(cleanedMd).not.toContain("Note that when you provide your email address");
+    expect(cleanedMd).toContain("The Register [revealed](https://www.theregister.com/1) problems");
+    expect(cleanedMd).toContain("[API](https://example.com/api)s");
+    expect(cleanedMd).toContain("([source](https://example.com/ref))");
+    expect(cleanedMd).toContain(
+      "_Foreign Affairs_ [reported](https://www.foreignaffairs.com/1) earlier today."
+    );
   });
 });

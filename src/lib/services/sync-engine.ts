@@ -785,7 +785,7 @@ export async function rehydrateAndCleanTargetedSources(options?: {
   const shouldRefetch = options?.refetch ?? false;
   const sinceHours = options?.sinceHours;
   const { cleanArticleHtml, cleanArticleMarkdown } = await import("@/lib/utils/clean-article");
-  const { decodeHtmlEntities } = await import("@/lib/utils/decode");
+  const { cleanArticleTitle } = await import("@/lib/utils/decode");
   const { extractReadableContent } = await import("./readability-extractor");
 
   const targetKeywords = [
@@ -1478,11 +1478,15 @@ To close the gap against machine-speed threats, the report outlines four operati
         }
       }
 
-      // 2. Decode raw HTML entities in title & snippet
-      if (item.title && /&(?:#\d+|amp|quot|lt|gt|#39|apos);/i.test(item.title)) {
-        const decodedTitle = decodeHtmlEntities(item.title);
-        if (decodedTitle !== item.title) {
-          updatePayload.title = decodedTitle;
+      // 2. Decode raw HTML entities & strip stray inline HTML tags in title & snippet
+      if (
+        item.title &&
+        (/&(?:#\d+|amp|quot|lt|gt|#39|apos);/i.test(item.title) ||
+          /<\/?[a-z][^>]*>/i.test(item.title))
+      ) {
+        const cleanedTitle = cleanArticleTitle(item.title);
+        if (cleanedTitle && cleanedTitle !== item.title) {
+          updatePayload.title = cleanedTitle;
           needsUpdate = true;
           entitiesDecodedCount++;
         }
@@ -1619,6 +1623,17 @@ To close the gap against machine-speed threats, the report outlines four operati
       const row = savedRows[i];
       let rowChanged = false;
       const rowUpdate: Record<string, any> = {};
+      if (
+        row.title &&
+        (/&(?:#\d+|amp|quot|lt|gt|#39|apos);/i.test(row.title) ||
+          /<\/?[a-z][^>]*>/i.test(row.title))
+      ) {
+        const cleanedTitle = cleanArticleTitle(row.title);
+        if (cleanedTitle && cleanedTitle !== row.title) {
+          rowUpdate.title = cleanedTitle;
+          rowChanged = true;
+        }
+      }
       if (row.fullContentHtml) {
         const cleanedHtml = cleanArticleHtml(row.fullContentHtml, row.title || undefined);
         if (cleanedHtml && cleanedHtml.length > 50 && cleanedHtml !== row.fullContentHtml) {

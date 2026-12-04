@@ -16,7 +16,7 @@ import {
   Clock,
   X,
 } from "lucide-react";
-import { decodeHtmlEntities } from "@/lib/utils/decode";
+import { cleanArticleTitle } from "@/lib/utils/decode";
 import { cleanArticleHtml } from "@/lib/utils/clean-article";
 import { marked } from "marked";
 import { AccessibilitySettings } from "@/lib/utils/accessibility";
@@ -1091,7 +1091,7 @@ export function ReaderView({
                 <span className="text-slate-800 dark:text-slate-200 truncate">
                   Backlog detour · Waiting video:{" "}
                   <strong className="font-semibold">
-                    &ldquo;{decodeHtmlEntities(pendingVideoDetour.videoTitle)}&rdquo;
+                    &ldquo;{cleanArticleTitle(pendingVideoDetour.videoTitle)}&rdquo;
                   </strong>
                 </span>
               </div>
@@ -1220,7 +1220,7 @@ export function ReaderView({
                 className="hover:text-blue-600 dark:hover:text-blue-400 hover:underline transition-colors decoration-2 underline-offset-4 group inline"
                 title="Open source article"
               >
-                {decodeHtmlEntities(item.title)}
+                {cleanArticleTitle(item.title)}
                 <ExternalLink
                   className="inline-block w-4 h-4 ml-2 opacity-0 group-hover:opacity-70 transition-opacity align-baseline"
                   aria-hidden="true"
@@ -1310,7 +1310,7 @@ export function ReaderView({
 
                     <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-2.5 space-y-1">
                       <div className="text-xs sm:text-sm font-semibold text-white line-clamp-2">
-                        {decodeHtmlEntities(videoNudgeCandidate.title)}
+                        {cleanArticleTitle(videoNudgeCandidate.title)}
                       </div>
                       {videoNudgeCandidate.feedTitle && (
                         <div className="text-[11px] text-slate-400 truncate">
@@ -1498,7 +1498,7 @@ export function ReaderView({
                   <p className="text-xs text-slate-700 dark:text-slate-300">
                     Waiting video:{" "}
                     <strong className="font-semibold">
-                      &ldquo;{decodeHtmlEntities(pendingVideoDetour.videoTitle)}&rdquo;
+                      &ldquo;{cleanArticleTitle(pendingVideoDetour.videoTitle)}&rdquo;
                     </strong>
                   </p>
                 </div>

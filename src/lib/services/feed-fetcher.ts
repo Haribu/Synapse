@@ -1,5 +1,5 @@
 import { XMLParser } from "fast-xml-parser";
-import { decodeHtmlEntities } from "@/lib/utils/decode";
+import { cleanArticleTitle, decodeHtmlEntities } from "@/lib/utils/decode";
 import { cleanArticleHtml, cleanAuthor } from "@/lib/utils/clean-article";
 import { parseFeedPublishedDate } from "@/lib/utils/date-parser";
 import { validateSafeUrl } from "@/lib/utils/ssrf";
@@ -286,25 +286,21 @@ async function fetchYouTubeChannelVideosFallback(
         const vid = vr.videoId;
         if (!seenIds.has(vid)) {
           const rawTitle =
-            vr.title?.runs?.map((r: any) => r.text).join("") ||
-            vr.title?.simpleText ||
-            "Untitled";
-          const webUrl =
-            vr.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url || "";
+            vr.title?.runs?.map((r: any) => r.text).join("") || vr.title?.simpleText || "Untitled";
+          const webUrl = vr.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url || "";
           const isShort =
             Boolean(vr.navigationEndpoint?.reelWatchEndpoint) ||
             webUrl.includes("/shorts/") ||
             /\b#shorts?\b/i.test(rawTitle);
           if (!isShort) {
             seenIds.add(vid);
-            const desc =
-              vr.descriptionSnippet?.runs?.map((r: any) => r.text).join("") || "";
+            const desc = vr.descriptionSnippet?.runs?.map((r: any) => r.text).join("") || "";
             const thumb =
               vr.thumbnail?.thumbnails?.[vr.thumbnail.thumbnails.length - 1]?.url ||
               `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
             items.push({
               guid: `yt:video:${vid}`,
-              title: decodeHtmlEntities(rawTitle),
+              title: cleanArticleTitle(rawTitle),
               url: `https://www.youtube.com/watch?v=${vid}`,
               author: cleanAuthor(channelTitle),
               snippet: extractSnippet(desc, desc),
@@ -420,7 +416,11 @@ export async function fetchFeed(
   // Check for UULF playlist fallback on 404 or 400
   const uulfMatch = feedUrl.match(/[?&]playlist_id=UULF([a-zA-Z0-9_-]{22})/);
   const ucMatch = feedUrl.match(/[?&]channel_id=(UC[a-zA-Z0-9_-]{22})/);
-  if ((response.status === 404 || response.status === 400 || response.status >= 500) && uulfMatch && depth === 0) {
+  if (
+    (response.status === 404 || response.status === 400 || response.status >= 500) &&
+    uulfMatch &&
+    depth === 0
+  ) {
     const fallbackUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=UC${uulfMatch[1]}`;
     try {
       const fallbackResult = await fetchFeed(fallbackUrl, undefined, undefined, depth + 1);
@@ -542,7 +542,7 @@ export async function fetchFeed(
 
       return {
         guid: String(guid),
-        title: decodeHtmlEntities(item.title || "Untitled"),
+        title: cleanArticleTitle(item.title || "Untitled"),
         url,
         author: cleanAuthor(item["dc:creator"] || item.author || channel.title),
         snippet: extractSnippet(item.description, rawContent),
@@ -582,7 +582,7 @@ export async function fetchFeed(
 
       return {
         guid: String(guid),
-        title: decodeHtmlEntities(item.title || "Untitled"),
+        title: cleanArticleTitle(item.title || "Untitled"),
         url,
         author: cleanAuthor(item["dc:creator"] || title),
         snippet: extractSnippet(item.description, rawContent),
@@ -686,7 +686,7 @@ export async function fetchFeed(
 
       return {
         guid: String(guid),
-        title: decodeHtmlEntities(
+        title: cleanArticleTitle(
           typeof entry.title === "object" ? entry.title["#text"] : entry.title || "Untitled"
         ),
         url: entryLink,

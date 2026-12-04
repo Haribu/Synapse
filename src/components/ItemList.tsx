@@ -39,7 +39,7 @@ import {
   Hourglass,
   ArrowRight,
 } from "lucide-react";
-import { decodeHtmlEntities } from "@/lib/utils/decode";
+import { cleanArticleTitle, decodeHtmlEntities } from "@/lib/utils/decode";
 import { isSponsoredContent } from "@/lib/utils/sponsored";
 import { isWeeklyRoundup } from "@/lib/utils/roundup";
 import { AccessibilitySettings } from "@/lib/utils/accessibility";
@@ -1113,8 +1113,8 @@ export function ItemList({
                   Deep Research is Empty
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Deep Research is your dedicated workspace for articles, newsletters, and notes
-                  you intend to study deeply.
+                  Deep Research is your dedicated workspace for articles, newsletters, and notes you
+                  intend to study deeply.
                 </p>
               </div>
               <div className="bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2 text-xs text-slate-600 dark:text-slate-300">
@@ -1168,16 +1168,18 @@ export function ItemList({
                     </span>
                     <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 flex items-center gap-1">
                       <Clock className="w-3 h-3 text-amber-500" />
-                      Saved {triageZeroPivotItem.ageDays}d ago · ~{triageZeroPivotItem.readingMinutes}m
+                      Saved {triageZeroPivotItem.ageDays}d ago · ~
+                      {triageZeroPivotItem.readingMinutes}m
                     </span>
                   </div>
 
                   <div className="space-y-1">
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      You cleared the noise. Got {triageZeroPivotItem.readingMinutes} minutes for this piece you intentionally saved?
+                      You cleared the noise. Got {triageZeroPivotItem.readingMinutes} minutes for
+                      this piece you intentionally saved?
                     </p>
                     <h3 className="text-xs font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
-                      {decodeHtmlEntities(triageZeroPivotItem.title)}
+                      {cleanArticleTitle(triageZeroPivotItem.title)}
                     </h3>
                   </div>
 
@@ -1252,7 +1254,7 @@ export function ItemList({
                   className="w-full text-left group"
                 >
                   <h3 className="font-bold text-xs text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 leading-snug line-clamp-2 transition-colors">
-                    {decodeHtmlEntities(dailyVaultSpotlight.title)}
+                    {cleanArticleTitle(dailyVaultSpotlight.title)}
                   </h3>
                 </button>
 
@@ -1288,312 +1290,312 @@ export function ItemList({
             )}
 
             {clusteredItems.map((cluster) => {
-            const item = cluster.primary;
-            const isSelected = selectedItemId === item.id;
-            const hasRelated = cluster.relatedStories.length > 0;
-            const isExpanded = !!expandedClusters[item.id];
-            const rowSwipeOffset = swipingRow?.id === item.id ? swipingRow.offsetX : 0;
-            const itemAgeDays = isDecayQueueView ? getItemAgeDays(item) : 0;
-            const itemIsStale = isDecayQueueView && isItemStale(item, staleThresholdDays);
+              const item = cluster.primary;
+              const isSelected = selectedItemId === item.id;
+              const hasRelated = cluster.relatedStories.length > 0;
+              const isExpanded = !!expandedClusters[item.id];
+              const rowSwipeOffset = swipingRow?.id === item.id ? swipingRow.offsetX : 0;
+              const itemAgeDays = isDecayQueueView ? getItemAgeDays(item) : 0;
+              const itemIsStale = isDecayQueueView && isItemStale(item, staleThresholdDays);
 
-            return (
-              <div
-                key={item.id}
-                className="relative overflow-hidden border-b border-slate-100 dark:border-slate-800/60 last:border-b-0"
-                onTouchStart={(e) => handleRowTouchStart(item.id, e)}
-                onTouchMove={(e) => handleRowTouchMove(item.id, e)}
-                onTouchEnd={() => handleRowTouchEnd(item)}
-              >
-                {/* Swipe Action Reveal Underlay */}
-                {rowSwipeOffset !== 0 && (
-                  <div
-                    className={`absolute inset-0 flex items-center px-4 text-xs font-bold text-white pointer-events-none ${
-                      rowSwipeOffset > 0
-                        ? "bg-emerald-600 justify-start"
-                        : "bg-amber-500 justify-end"
-                    }`}
-                  >
-                    {rowSwipeOffset > 0 ? (
-                      <span className="flex items-center gap-1.5">
-                        <CheckCircle className="w-4 h-4" />
-                        <span>{item.isRead ? "Mark Unread" : "Mark Read"}</span>
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1.5">
-                        <span>{item.isStarred ? "Unstar" : "Read Later"}</span>
-                        <Star className="w-4 h-4 fill-current" />
-                      </span>
-                    )}
-                  </div>
-                )}
-
+              return (
                 <div
-                  style={
-                    rowSwipeOffset !== 0
-                      ? { transform: `translateX(${rowSwipeOffset}px)` }
-                      : undefined
-                  }
-                  className="bg-[var(--card-bg)] transition-transform duration-75"
+                  key={item.id}
+                  className="relative overflow-hidden border-b border-slate-100 dark:border-slate-800/60 last:border-b-0"
+                  onTouchStart={(e) => handleRowTouchStart(item.id, e)}
+                  onTouchMove={(e) => handleRowTouchMove(item.id, e)}
+                  onTouchEnd={() => handleRowTouchEnd(item)}
                 >
-                  {compactMode ? (
-                    <button
-                      onClick={() => onSelectItem(item, cluster.relatedStories)}
-                      className={`w-full text-left px-3.5 py-2.5 transition-colors relative flex items-center gap-2.5 ${
-                        isSelected
-                          ? "bg-blue-50/80 dark:bg-slate-800/90 text-slate-900 dark:text-white"
-                          : itemIsStale
-                            ? "opacity-55 hover:opacity-100 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-500 dark:text-slate-400"
-                            : item.isRead
-                              ? "opacity-60 hover:opacity-100 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-500 dark:text-slate-400"
-                              : "hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-800 dark:text-slate-200"
+                  {/* Swipe Action Reveal Underlay */}
+                  {rowSwipeOffset !== 0 && (
+                    <div
+                      className={`absolute inset-0 flex items-center px-4 text-xs font-bold text-white pointer-events-none ${
+                        rowSwipeOffset > 0
+                          ? "bg-emerald-600 justify-start"
+                          : "bg-amber-500 justify-end"
                       }`}
                     >
-                      {/* Active Indicator Bar */}
-                      {isSelected && (
-                        <div className="absolute left-0 top-0 bottom-0 w-1 bg-blue-600 dark:bg-blue-500" />
+                      {rowSwipeOffset > 0 ? (
+                        <span className="flex items-center gap-1.5">
+                          <CheckCircle className="w-4 h-4" />
+                          <span>{item.isRead ? "Mark Unread" : "Mark Read"}</span>
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-1.5">
+                          <span>{item.isStarred ? "Unstar" : "Read Later"}</span>
+                          <Star className="w-4 h-4 fill-current" />
+                        </span>
                       )}
+                    </div>
+                  )}
 
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 truncate max-w-[140px]">
-                            {item.feedTitle || "Article"}
-                          </span>
-                          <EditorialBadge type={item.feedEditorialType} />
-                          {isSponsoredContent(item) && <SponsoredBadge />}
-                          {isWeeklyRoundup(item) && <RoundupBadge />}
-                          {itemIsStale && (
-                            <span
-                              className="inline-flex items-center gap-0.5 text-[9px] bg-amber-500/15 text-amber-700 dark:text-amber-400 px-1 py-0.2 rounded border border-amber-500/30 font-mono shrink-0"
-                              title={`Saved ${itemAgeDays} days ago — past ${staleThresholdDays}d half-life`}
-                            >
-                              <Hourglass className="w-2.5 h-2.5" />
-                              Stale · {itemAgeDays}d
-                            </span>
-                          )}
-                          {item.mediaType === "video" && (
-                            <span className="inline-flex items-center gap-0.5 text-[9px] bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-300 px-1 py-0.2 rounded border border-red-200 dark:border-red-800/50">
-                              <Video className="w-2.5 h-2.5" />
-                              Video
-                            </span>
-                          )}
-                          {isWorkView &&
-                            (item.workDispatchedAt ? (
-                              <span className="inline-flex items-center gap-0.5 text-[9px] bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-1 py-0.2 rounded border border-slate-200 dark:border-slate-700">
-                                <Check className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400" />
-                                Dispatched
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-0.5 text-[9px] bg-blue-50 dark:bg-blue-950/80 text-blue-600 dark:text-blue-300 px-1 py-0.2 rounded border border-blue-200 dark:border-blue-800/50">
-                                <Briefcase className="w-2.5 h-2.5" />
-                                Pending
-                              </span>
-                            ))}
-                          <span className="text-[10px] text-slate-400 dark:text-slate-500 ml-auto shrink-0 whitespace-nowrap">
-                            {item.publishedAt
-                              ? new Date(item.publishedAt).toLocaleDateString()
-                              : ""}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0 ml-1">
-                            {item.sourceQueue === "research_inbox" ? (
-                              <span title="Saved in Deep Research">
-                                <Bookmark className="w-3 h-3 fill-purple-500 text-purple-500" />
-                              </span>
-                            ) : item.isStarred ? (
-                              <span title="Starred Article">
-                                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                              </span>
-                            ) : null}
-                            {!item.isRead && !isSavedView && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                            )}
-                          </div>
-                        </div>
-
-                        <h3 className="font-semibold text-xs leading-snug line-clamp-1 text-slate-800 dark:text-slate-200">
-                          {decodeHtmlEntities(item.title)}
-                        </h3>
-                      </div>
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => onSelectItem(item, cluster.relatedStories)}
-                      className={`w-full text-left p-4 transition-colors relative flex gap-3 ${
-                        isSelected
-                          ? "bg-blue-50/70 dark:bg-slate-800/90 text-slate-900 dark:text-white"
-                          : itemIsStale
-                            ? "opacity-55 hover:opacity-100 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-500 dark:text-slate-400"
-                            : item.isRead
-                              ? "opacity-60 hover:opacity-100 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-500 dark:text-slate-400"
-                              : "hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-800 dark:text-slate-200"
-                      }`}
-                    >
-                      {/* Active Indicator Bar */}
-                      {isSelected && (
-                        <div className="absolute left-0 top-0 bottom-0 w-1 bg-blue-600 dark:bg-blue-500" />
-                      )}
-
-                      {/* Content */}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 truncate max-w-[150px]">
-                            {item.feedTitle || "Article"}
-                          </span>
-                          <EditorialBadge type={item.feedEditorialType} />
-                          {isSponsoredContent(item) && <SponsoredBadge />}
-                          {isWeeklyRoundup(item) && <RoundupBadge />}
-                          {itemIsStale && (
-                            <span
-                              className="inline-flex items-center gap-1 text-[10px] bg-amber-500/15 text-amber-700 dark:text-amber-400 px-1.5 py-0.2 rounded border border-amber-500/30 font-mono shrink-0"
-                              title={`Saved ${itemAgeDays} days ago — past ${staleThresholdDays}d half-life`}
-                            >
-                              <Hourglass className="w-2.5 h-2.5" />
-                              Stale · {itemAgeDays}d
-                            </span>
-                          )}
-                          {item.mediaType === "video" && (
-                            <span className="inline-flex items-center gap-1 text-[10px] bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-300 px-1.5 py-0.2 rounded border border-red-200 dark:border-red-800/50">
-                              <Video className="w-2.5 h-2.5" />
-                              Video
-                            </span>
-                          )}
-                          {item.isFullFetched && (
-                            <span className="text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-950/60 px-1 rounded font-medium">
-                              Full
-                            </span>
-                          )}
-                          {isWorkView &&
-                            (item.workDispatchedAt ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-1.5 py-0.2 rounded border border-slate-200 dark:border-slate-700 font-medium">
-                                <Check className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400" />
-                                Dispatched
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[10px] bg-blue-50 dark:bg-blue-950/80 text-blue-600 dark:text-blue-300 px-1.5 py-0.2 rounded border border-blue-200 dark:border-blue-800/50 font-medium">
-                                <Briefcase className="w-2.5 h-2.5" />
-                                Pending
-                              </span>
-                            ))}
-                        </div>
-
-                        <h3 className="font-semibold text-[13px] leading-snug line-clamp-2 mb-1.5">
-                          {decodeHtmlEntities(item.title)}
-                        </h3>
-
-                        {item.snippet && (
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
-                            {decodeHtmlEntities(item.snippet)}
-                          </p>
+                  <div
+                    style={
+                      rowSwipeOffset !== 0
+                        ? { transform: `translateX(${rowSwipeOffset}px)` }
+                        : undefined
+                    }
+                    className="bg-[var(--card-bg)] transition-transform duration-75"
+                  >
+                    {compactMode ? (
+                      <button
+                        onClick={() => onSelectItem(item, cluster.relatedStories)}
+                        className={`w-full text-left px-3.5 py-2.5 transition-colors relative flex items-center gap-2.5 ${
+                          isSelected
+                            ? "bg-blue-50/80 dark:bg-slate-800/90 text-slate-900 dark:text-white"
+                            : itemIsStale
+                              ? "opacity-55 hover:opacity-100 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-500 dark:text-slate-400"
+                              : item.isRead
+                                ? "opacity-60 hover:opacity-100 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-500 dark:text-slate-400"
+                                : "hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-800 dark:text-slate-200"
+                        }`}
+                      >
+                        {/* Active Indicator Bar */}
+                        {isSelected && (
+                          <div className="absolute left-0 top-0 bottom-0 w-1 bg-blue-600 dark:bg-blue-500" />
                         )}
 
-                        <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400 dark:text-slate-500">
-                          <div className="flex items-center gap-2">
-                            <span>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5 mb-0.5">
+                            <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 truncate max-w-[140px]">
+                              {item.feedTitle || "Article"}
+                            </span>
+                            <EditorialBadge type={item.feedEditorialType} />
+                            {isSponsoredContent(item) && <SponsoredBadge />}
+                            {isWeeklyRoundup(item) && <RoundupBadge />}
+                            {itemIsStale && (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[9px] bg-amber-500/15 text-amber-700 dark:text-amber-400 px-1 py-0.2 rounded border border-amber-500/30 font-mono shrink-0"
+                                title={`Saved ${itemAgeDays} days ago — past ${staleThresholdDays}d half-life`}
+                              >
+                                <Hourglass className="w-2.5 h-2.5" />
+                                Stale · {itemAgeDays}d
+                              </span>
+                            )}
+                            {item.mediaType === "video" && (
+                              <span className="inline-flex items-center gap-0.5 text-[9px] bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-300 px-1 py-0.2 rounded border border-red-200 dark:border-red-800/50">
+                                <Video className="w-2.5 h-2.5" />
+                                Video
+                              </span>
+                            )}
+                            {isWorkView &&
+                              (item.workDispatchedAt ? (
+                                <span className="inline-flex items-center gap-0.5 text-[9px] bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-1 py-0.2 rounded border border-slate-200 dark:border-slate-700">
+                                  <Check className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400" />
+                                  Dispatched
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-0.5 text-[9px] bg-blue-50 dark:bg-blue-950/80 text-blue-600 dark:text-blue-300 px-1 py-0.2 rounded border border-blue-200 dark:border-blue-800/50">
+                                  <Briefcase className="w-2.5 h-2.5" />
+                                  Pending
+                                </span>
+                              ))}
+                            <span className="text-[10px] text-slate-400 dark:text-slate-500 ml-auto shrink-0 whitespace-nowrap">
                               {item.publishedAt
                                 ? new Date(item.publishedAt).toLocaleDateString()
                                 : ""}
                             </span>
-                            {isWorkView && item.workDispatchedAt && (
-                              <button
-                                type="button"
-                                onClick={(e) => handleRequeueItem(e, item.id)}
-                                className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-0.5"
-                                title="Move back to pending digest"
-                              >
-                                <RotateCcw className="w-2.5 h-2.5" />
-                                Re-queue
-                              </button>
-                            )}
+                            <div className="flex items-center gap-1 shrink-0 ml-1">
+                              {item.sourceQueue === "research_inbox" ? (
+                                <span title="Saved in Deep Research">
+                                  <Bookmark className="w-3 h-3 fill-purple-500 text-purple-500" />
+                                </span>
+                              ) : item.isStarred ? (
+                                <span title="Starred Article">
+                                  <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                                </span>
+                              ) : null}
+                              {!item.isRead && !isSavedView && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                              )}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1">
-                            {item.sourceQueue === "research_inbox" ? (
-                              <span title="Saved in Deep Research">
-                                <Bookmark className="w-3 h-3 fill-purple-500 text-purple-500" />
-                              </span>
-                            ) : item.isStarred ? (
-                              <span title="Starred Article">
-                                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                              </span>
-                            ) : null}
-                            {!item.isRead && !isSavedView && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                            )}
-                          </div>
-                        </div>
-                      </div>
 
-                      {/* Optional Thumbnail */}
-                      {item.thumbnailUrl && (
-                        <div className="w-16 h-16 rounded-md overflow-hidden bg-slate-100 dark:bg-slate-950 flex-shrink-0 border border-slate-200 dark:border-slate-800">
-                          <img
-                            src={item.thumbnailUrl}
-                            alt=""
-                            className="w-full h-full object-cover"
-                            loading="lazy"
-                          />
+                          <h3 className="font-semibold text-xs leading-snug line-clamp-1 text-slate-800 dark:text-slate-200">
+                            {cleanArticleTitle(item.title)}
+                          </h3>
                         </div>
-                      )}
-                    </button>
-                  )}
-
-                  {/* Collapsible Story Group Badge & Sub-articles */}
-                  {hasRelated && (
-                    <div className="px-3.5 pb-2 -mt-1 bg-inherit">
+                      </button>
+                    ) : (
                       <button
-                        type="button"
-                        onClick={(e) => toggleCluster(item.id, e)}
-                        className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 py-1 px-2 rounded-md bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100/70 dark:hover:bg-blue-900/50 transition-colors"
+                        onClick={() => onSelectItem(item, cluster.relatedStories)}
+                        className={`w-full text-left p-4 transition-colors relative flex gap-3 ${
+                          isSelected
+                            ? "bg-blue-50/70 dark:bg-slate-800/90 text-slate-900 dark:text-white"
+                            : itemIsStale
+                              ? "opacity-55 hover:opacity-100 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-500 dark:text-slate-400"
+                              : item.isRead
+                                ? "opacity-60 hover:opacity-100 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-500 dark:text-slate-400"
+                                : "hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-800 dark:text-slate-200"
+                        }`}
                       >
-                        <Layers className="w-3 h-3" />
-                        <span>
-                          +{cluster.relatedStories.length} related{" "}
-                          {cluster.relatedStories.length === 1 ? "source" : "sources"}
-                        </span>
-                        {isExpanded ? (
-                          <ChevronDown className="w-3 h-3" />
-                        ) : (
-                          <ChevronRight className="w-3 h-3" />
+                        {/* Active Indicator Bar */}
+                        {isSelected && (
+                          <div className="absolute left-0 top-0 bottom-0 w-1 bg-blue-600 dark:bg-blue-500" />
+                        )}
+
+                        {/* Content */}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-1">
+                            <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 truncate max-w-[150px]">
+                              {item.feedTitle || "Article"}
+                            </span>
+                            <EditorialBadge type={item.feedEditorialType} />
+                            {isSponsoredContent(item) && <SponsoredBadge />}
+                            {isWeeklyRoundup(item) && <RoundupBadge />}
+                            {itemIsStale && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] bg-amber-500/15 text-amber-700 dark:text-amber-400 px-1.5 py-0.2 rounded border border-amber-500/30 font-mono shrink-0"
+                                title={`Saved ${itemAgeDays} days ago — past ${staleThresholdDays}d half-life`}
+                              >
+                                <Hourglass className="w-2.5 h-2.5" />
+                                Stale · {itemAgeDays}d
+                              </span>
+                            )}
+                            {item.mediaType === "video" && (
+                              <span className="inline-flex items-center gap-1 text-[10px] bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-300 px-1.5 py-0.2 rounded border border-red-200 dark:border-red-800/50">
+                                <Video className="w-2.5 h-2.5" />
+                                Video
+                              </span>
+                            )}
+                            {item.isFullFetched && (
+                              <span className="text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-950/60 px-1 rounded font-medium">
+                                Full
+                              </span>
+                            )}
+                            {isWorkView &&
+                              (item.workDispatchedAt ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-1.5 py-0.2 rounded border border-slate-200 dark:border-slate-700 font-medium">
+                                  <Check className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400" />
+                                  Dispatched
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[10px] bg-blue-50 dark:bg-blue-950/80 text-blue-600 dark:text-blue-300 px-1.5 py-0.2 rounded border border-blue-200 dark:border-blue-800/50 font-medium">
+                                  <Briefcase className="w-2.5 h-2.5" />
+                                  Pending
+                                </span>
+                              ))}
+                          </div>
+
+                          <h3 className="font-semibold text-[13px] leading-snug line-clamp-2 mb-1.5">
+                            {cleanArticleTitle(item.title)}
+                          </h3>
+
+                          {item.snippet && (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
+                              {decodeHtmlEntities(item.snippet)}
+                            </p>
+                          )}
+
+                          <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400 dark:text-slate-500">
+                            <div className="flex items-center gap-2">
+                              <span>
+                                {item.publishedAt
+                                  ? new Date(item.publishedAt).toLocaleDateString()
+                                  : ""}
+                              </span>
+                              {isWorkView && item.workDispatchedAt && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleRequeueItem(e, item.id)}
+                                  className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-0.5"
+                                  title="Move back to pending digest"
+                                >
+                                  <RotateCcw className="w-2.5 h-2.5" />
+                                  Re-queue
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {item.sourceQueue === "research_inbox" ? (
+                                <span title="Saved in Deep Research">
+                                  <Bookmark className="w-3 h-3 fill-purple-500 text-purple-500" />
+                                </span>
+                              ) : item.isStarred ? (
+                                <span title="Starred Article">
+                                  <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                                </span>
+                              ) : null}
+                              {!item.isRead && !isSavedView && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Optional Thumbnail */}
+                        {item.thumbnailUrl && (
+                          <div className="w-16 h-16 rounded-md overflow-hidden bg-slate-100 dark:bg-slate-950 flex-shrink-0 border border-slate-200 dark:border-slate-800">
+                            <img
+                              src={item.thumbnailUrl}
+                              alt=""
+                              className="w-full h-full object-cover"
+                              loading="lazy"
+                            />
+                          </div>
                         )}
                       </button>
+                    )}
 
-                      {isExpanded && (
-                        <div className="mt-1.5 space-y-1 pl-2 border-l-2 border-blue-500/40 dark:border-blue-500/30">
-                          {cluster.relatedStories.map((rel) => {
-                            const isRelSelected = selectedItemId === rel.id;
-                            return (
-                              <div
-                                key={rel.id}
-                                onClick={() => onSelectItem(rel)}
-                                className={`p-2 rounded-lg cursor-pointer transition-colors text-left ${
-                                  isRelSelected
-                                    ? "bg-blue-100/80 dark:bg-blue-950 text-blue-950 dark:text-blue-100"
-                                    : "bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-                                }`}
-                              >
-                                <div className="flex items-center gap-1 text-[9px] text-slate-500 dark:text-slate-400 mb-0.5">
-                                  <span className="font-semibold text-blue-600 dark:text-blue-400 truncate max-w-[120px]">
-                                    {rel.feedTitle}
-                                  </span>
-                                  <span>·</span>
-                                  <span>
-                                    {rel.publishedAt
-                                      ? new Date(rel.publishedAt).toLocaleDateString()
-                                      : ""}
-                                  </span>
+                    {/* Collapsible Story Group Badge & Sub-articles */}
+                    {hasRelated && (
+                      <div className="px-3.5 pb-2 -mt-1 bg-inherit">
+                        <button
+                          type="button"
+                          onClick={(e) => toggleCluster(item.id, e)}
+                          className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 py-1 px-2 rounded-md bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100/70 dark:hover:bg-blue-900/50 transition-colors"
+                        >
+                          <Layers className="w-3 h-3" />
+                          <span>
+                            +{cluster.relatedStories.length} related{" "}
+                            {cluster.relatedStories.length === 1 ? "source" : "sources"}
+                          </span>
+                          {isExpanded ? (
+                            <ChevronDown className="w-3 h-3" />
+                          ) : (
+                            <ChevronRight className="w-3 h-3" />
+                          )}
+                        </button>
+
+                        {isExpanded && (
+                          <div className="mt-1.5 space-y-1 pl-2 border-l-2 border-blue-500/40 dark:border-blue-500/30">
+                            {cluster.relatedStories.map((rel) => {
+                              const isRelSelected = selectedItemId === rel.id;
+                              return (
+                                <div
+                                  key={rel.id}
+                                  onClick={() => onSelectItem(rel)}
+                                  className={`p-2 rounded-lg cursor-pointer transition-colors text-left ${
+                                    isRelSelected
+                                      ? "bg-blue-100/80 dark:bg-blue-950 text-blue-950 dark:text-blue-100"
+                                      : "bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-1 text-[9px] text-slate-500 dark:text-slate-400 mb-0.5">
+                                    <span className="font-semibold text-blue-600 dark:text-blue-400 truncate max-w-[120px]">
+                                      {rel.feedTitle}
+                                    </span>
+                                    <span>·</span>
+                                    <span>
+                                      {rel.publishedAt
+                                        ? new Date(rel.publishedAt).toLocaleDateString()
+                                        : ""}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] font-medium leading-tight line-clamp-1">
+                                    {cleanArticleTitle(rel.title)}
+                                  </div>
                                 </div>
-                                <div className="text-[11px] font-medium leading-tight line-clamp-1">
-                                  {decodeHtmlEntities(rel.title)}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
           </>
         )}
 
