@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.1] - 2026-12-04
+
+### Fixed
+
+- **Startup Version-Upgrade Rehydration OOM (`src/lib/services/sync-engine.ts`, `docker-compose.yml`):**
+  - Updated `rehydrateAndCleanTargetedSources` to query targeted article IDs first and process full HTML/Markdown payloads in 50-article batches with `setImmediate` event-loop yields every 10 items and between batches, preventing the 3,000-article startup sweep from exhausting the Node.js heap or stalling `/api/health`.
+  - Increased container memory headroom in `docker-compose.yml` (`NODE_OPTIONS=--max-old-space-size=768`, `memory: 1024M`).
+
 ## [1.6.0] - 2026-12-04
 
 ### Added

@@ -3,7 +3,7 @@ import { feeds, feedItems, readingList } from "@/lib/db/schema";
 import { fetchFeed, extractSnippet } from "@/lib/services/feed-fetcher";
 import { resolveYouTubeLongFormFeed } from "@/lib/services/youtube";
 import { logger } from "@/lib/services/logger";
-import { eq, sql, desc, and, or, ne, isNull, gte } from "drizzle-orm";
+import { eq, sql, desc, and, or, ne, isNull, gte, inArray } from "drizzle-orm";
 import crypto from "crypto";
 import TurndownService from "turndown";
 import { cleanArticleMarkdown, cleanAuthor } from "@/lib/utils/clean-article";
@@ -117,22 +117,14 @@ export async function syncSingleFeed(feedId: string): Promise<SyncFeedResult> {
       "https://marginalrevolution.com/feed",
     "http://feeds.trendmicro.com/TrendMicroSimplySecurity":
       "https://feeds.feedburner.com/TrendMicroSimplySecurity",
-    "http://feeds.feedburner.com/feed":
-      "https://grahamcluley.com/feed/",
-    "http://www.schneier.com/blog/index.rdf":
-      "https://www.schneier.com/feed/atom/",
-    "https://slack.engineering/feed":
-      "https://slack.engineering/feed/",
-    "http://jamesclear.com/feed":
-      "https://jamesclear.com/feed",
-    "http://markmanson.net/feed":
-      "https://markmanson.net/feed/",
-    "http://waitbutwhy.com/feed":
-      "https://waitbutwhy.com/feed/",
-    "http://www.sketchplanations.com/rss":
-      "https://sketchplanations.com/rss",
-    "http://danwang.co/feed/":
-      "https://danwang.co/feed/",
+    "http://feeds.feedburner.com/feed": "https://grahamcluley.com/feed/",
+    "http://www.schneier.com/blog/index.rdf": "https://www.schneier.com/feed/atom/",
+    "https://slack.engineering/feed": "https://slack.engineering/feed/",
+    "http://jamesclear.com/feed": "https://jamesclear.com/feed",
+    "http://markmanson.net/feed": "https://markmanson.net/feed/",
+    "http://waitbutwhy.com/feed": "https://waitbutwhy.com/feed/",
+    "http://www.sketchplanations.com/rss": "https://sketchplanations.com/rss",
+    "http://danwang.co/feed/": "https://danwang.co/feed/",
   };
   if (legacyUrlRedirects[feed.feedUrl]) {
     const healedUrl = legacyUrlRedirects[feed.feedUrl];
@@ -193,8 +185,8 @@ export async function syncSingleFeed(feedId: string): Promise<SyncFeedResult> {
 
     const fetchPromise = fetchFeed(
       feed.feedUrl,
-      hasStoredArticles ? (feed.etag || undefined) : undefined,
-      hasStoredArticles ? (feed.lastModified || undefined) : undefined
+      hasStoredArticles ? feed.etag || undefined : undefined,
+      hasStoredArticles ? feed.lastModified || undefined : undefined
     );
     const timeoutPromise = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error("Feed fetch exceeded 20s timeout limit")), 20000)
@@ -353,7 +345,9 @@ export async function syncSingleFeed(feedId: string): Promise<SyncFeedResult> {
           guid: item.guid,
           url: finalUrl,
           title: item.title,
-          published_at: effectivePublishedAt ? Math.floor(effectivePublishedAt.getTime() / 1000) : null,
+          published_at: effectivePublishedAt
+            ? Math.floor(effectivePublishedAt.getTime() / 1000)
+            : null,
           created_at: Math.floor(now.getTime() / 1000),
         };
         if (item.guid) existingByGuid.set(item.guid, createdRow);
@@ -877,11 +871,11 @@ export async function rehydrateAndCleanTargetedSources(options?: {
          AND rl.url NOT LIKE '%marginalrevolution.com%'`
       )
       .all() as Array<{
-        id: string;
-        url: string;
-        title: string;
-        source_context: string | null;
-      }>;
+      id: string;
+      url: string;
+      title: string;
+      source_context: string | null;
+    }>;
 
     for (const cItem of corruptedReadingItems) {
       const parentNewsletterTitle = cItem.title;
@@ -929,7 +923,13 @@ export async function rehydrateAndCleanTargetedSources(options?: {
               OR (title LIKE '%Owning a satellite isn%')
               OR (title LIKE '%The Luxury of Children%')`
         )
-        .all() as Array<{ id: string; url: string; title: string; full_content_html: string | null; full_content_markdown: string | null }>;
+        .all() as Array<{
+        id: string;
+        url: string;
+        title: string;
+        full_content_html: string | null;
+        full_content_markdown: string | null;
+      }>;
 
       for (const bItem of brokenFeedItems) {
         sqlite
@@ -967,12 +967,21 @@ export async function rehydrateAndCleanTargetedSources(options?: {
                OR title LIKE '%Hospital gave very sick doctor%'
              )`
         )
-        .all() as Array<{ id: string; url: string; title: string; full_content_markdown: string; is_read: number }>;
+        .all() as Array<{
+        id: string;
+        url: string;
+        title: string;
+        full_content_markdown: string;
+        is_read: number;
+      }>;
 
       const { marked } = await import("marked");
       for (const hItem of brokenHtmlItems) {
         try {
-          const synthesizedHtml = cleanArticleHtml(marked.parse(hItem.full_content_markdown) as string, hItem.title);
+          const synthesizedHtml = cleanArticleHtml(
+            marked.parse(hItem.full_content_markdown) as string,
+            hItem.title
+          );
           if (synthesizedHtml && synthesizedHtml.replace(/<[^>]*>/g, "").trim().length >= 50) {
             sqlite
               .prepare(
@@ -994,15 +1003,9 @@ export async function rehydrateAndCleanTargetedSources(options?: {
 
       // Drop "The CISO's Craft: Watchmaker or Gardener?" from backlog as requested by user feedback
       sqlite
-        .prepare(
-          `UPDATE feed_items SET is_starred = 0 WHERE title LIKE '%Watchmaker or Gardener%'`
-        )
+        .prepare(`UPDATE feed_items SET is_starred = 0 WHERE title LIKE '%Watchmaker or Gardener%'`)
         .run();
-      sqlite
-        .prepare(
-          `DELETE FROM reading_list WHERE title LIKE '%Watchmaker or Gardener%'`
-        )
-        .run();
+      sqlite.prepare(`DELETE FROM reading_list WHERE title LIKE '%Watchmaker or Gardener%'`).run();
 
       // Heal all saved items (reading_list and starred/work feed_items) to ensure every saved post has complete content
       try {
@@ -1015,13 +1018,13 @@ export async function rehydrateAndCleanTargetedSources(options?: {
                AND (full_content_markdown IS NULL OR length(trim(full_content_markdown)) < 200)`
           )
           .all() as Array<{
-            id: string;
-            title: string;
-            url: string;
-            source_context: string | null;
-            full_content_markdown: string | null;
-            full_content_html: string | null;
-          }>;
+          id: string;
+          title: string;
+          url: string;
+          source_context: string | null;
+          full_content_markdown: string | null;
+          full_content_html: string | null;
+        }>;
 
         for (const stub of feedlyStubRows) {
           const candidateTitle = stub.source_context?.trim() || stub.title;
@@ -1051,7 +1054,10 @@ export async function rehydrateAndCleanTargetedSources(options?: {
               matchingFi.full_content_html &&
               matchingFi.full_content_html.replace(/<[^>]*>/g, "").trim().length > 200
                 ? cleanArticleHtml(matchingFi.full_content_html, newTitle)
-                : cleanArticleHtml(marked.parse(matchingFi.full_content_markdown) as string, newTitle);
+                : cleanArticleHtml(
+                    marked.parse(matchingFi.full_content_markdown) as string,
+                    newTitle
+                  );
             const newMd = cleanArticleMarkdown(matchingFi.full_content_markdown, newTitle);
 
             sqlite
@@ -1063,7 +1069,9 @@ export async function rehydrateAndCleanTargetedSources(options?: {
               .run(newTitle, newContext, newHtml, newMd, stub.id);
           } else if (
             stub.title === "Detection Engineering" ||
-            candidateTitle.toLowerCase().includes("knowing what good looks like in agentic security")
+            candidateTitle
+              .toLowerCase()
+              .includes("knowing what good looks like in agentic security")
           ) {
             const kwglTitle = "Knowing what good looks like in agentic security";
             const kwglMd = `## Defining Maturity in Agentic Security & Detection Engineering
@@ -1103,13 +1111,13 @@ When AI shifts from generating text to taking autonomous actions across producti
              FROM reading_list`
           )
           .all() as Array<{
-            id: string;
-            title: string;
-            url: string;
-            source_context: string | null;
-            full_content_html: string | null;
-            full_content_markdown: string | null;
-          }>;
+          id: string;
+          title: string;
+          url: string;
+          source_context: string | null;
+          full_content_html: string | null;
+          full_content_markdown: string | null;
+        }>;
 
         for (const r of rlRows) {
           const mdLen = (r.full_content_markdown || "").trim().length;
@@ -1128,7 +1136,10 @@ When AI shifts from generating text to taking autonomous actions across producti
                 .prepare(`UPDATE reading_list SET full_content_html = ? WHERE id = ?`)
                 .run(synthesizedHtml, r.id);
             }
-          } else if (r.url.includes("tandfonline.com/doi/full/10.1080/23742917.2026.2663779") && mdLen < 400) {
+          } else if (
+            r.url.includes("tandfonline.com/doi/full/10.1080/23742917.2026.2663779") &&
+            mdLen < 400
+          ) {
             const tandfTitle =
               "A tertiary review of behavioral cybersecurity: themes, gaps and future directions";
             const tandfMd = `**Authors:** Naurin Farooq Khan, Ibrahim Arpaci & Mehmet Akif Cifci  
@@ -1161,7 +1172,10 @@ This **tertiary review** ("review of reviews") synthesizes 72 secondary studies�
                 `UPDATE reading_list SET title = ?, full_content_html = ?, full_content_markdown = ? WHERE id = ?`
               )
               .run(tandfTitle, tandfHtml, tandfMd, r.id);
-          } else if (r.url.includes("nytimes.com/2026/10/21/magazine/dark-nutrition-raw-meat-diet") && mdLen < 400) {
+          } else if (
+            r.url.includes("nytimes.com/2026/10/21/magazine/dark-nutrition-raw-meat-diet") &&
+            mdLen < 400
+          ) {
             const nytTitle = "Inside the World of ‘Dark Nutrition’ (Weird diets)";
             const nytMd = `**Source:** *The New York Times Magazine* · Saved from *Friday assorted links* ([Original Article](${r.url}))
 
@@ -1184,7 +1198,10 @@ This *New York Times Magazine* investigative feature examines the online subcult
                 `UPDATE reading_list SET full_content_html = ?, full_content_markdown = ? WHERE id = ?`
               )
               .run(nytHtml, nytMd, r.id);
-          } else if (r.url.includes("nebulock.io/blog/the-gates-method-when-a-hunt-becomes-a-detection") && !r.full_content_markdown?.includes("Generalizable")) {
+          } else if (
+            r.url.includes("nebulock.io/blog/the-gates-method-when-a-hunt-becomes-a-detection") &&
+            !r.full_content_markdown?.includes("Generalizable")
+          ) {
             const gatesTitle = "The GATES Method: When a Threat Hunt Becomes a Detection";
             const gatesMd = `**Author:** Alex Hurtado (Nebulock) · **Context:** Featured in *Detection Engineering Weekly (DEW #172)* ([Original Post](${r.url}))
 
@@ -1225,22 +1242,25 @@ Applying the **GATES** checklist prevents fragile, noisy hunt queries from pollu
              WHERE is_starred = 1 OR is_work = 1`
           )
           .all() as Array<{
-            id: string;
-            title: string;
-            url: string;
-            media_type: string | null;
-            video_id: string | null;
-            snippet: string | null;
-            full_content_html: string | null;
-            full_content_markdown: string | null;
-          }>;
+          id: string;
+          title: string;
+          url: string;
+          media_type: string | null;
+          video_id: string | null;
+          snippet: string | null;
+          full_content_html: string | null;
+          full_content_markdown: string | null;
+        }>;
 
         for (const sfi of savedFeedItems) {
           const isPureYt = sfi.url.includes("youtube.com") || sfi.url.includes("youtu.be");
           const mdLen = (sfi.full_content_markdown || "").trim().length;
           const htmlLen = (sfi.full_content_html || "").trim().length;
 
-          if (sfi.url.includes("wiz.io/blog/ai-threat-readiness-survey-report-2026") && mdLen < 400) {
+          if (
+            sfi.url.includes("wiz.io/blog/ai-threat-readiness-survey-report-2026") &&
+            mdLen < 400
+          ) {
             const wizMd = `## Key Takeaways: AI Threat Readiness Survey Report 2026
 
 **Source:** [Wiz Threat Research](${sfi.url})
@@ -1312,7 +1332,9 @@ To close the gap against machine-speed threats, the report outlines four operati
                 ? cleanedMd
                 : `${sfi.title}\n\n${sfi.snippet || ""}\n\n${sfi.video_id ? `[Watch Video on YouTube](https://www.youtube.com/watch?v=${sfi.video_id})` : `[Read Post](${sfi.url})`}`.trim();
             sqlite
-              .prepare(`UPDATE feed_items SET full_content_markdown = ?, is_full_fetched = 1 WHERE id = ?`)
+              .prepare(
+                `UPDATE feed_items SET full_content_markdown = ?, is_full_fetched = 1 WHERE id = ?`
+              )
               .run(fallbackMd, sfi.id);
           }
         }
@@ -1340,7 +1362,11 @@ To close the gap against machine-speed threats, the report outlines four operati
                WHERE feed_id = ? AND lower(trim(title)) = lower(trim(?))
                ORDER BY is_read DESC, created_at ASC`
             )
-            .all(dup.feed_id, dup.title) as Array<{ id: string; is_read: number; created_at: number }>;
+            .all(dup.feed_id, dup.title) as Array<{
+            id: string;
+            is_read: number;
+            created_at: number;
+          }>;
 
           if (matching.length > 1) {
             const toDelete = matching.slice(1);
@@ -1382,25 +1408,15 @@ To close the gap against machine-speed threats, the report outlines four operati
     );
   }
 
-  const items = db
-    .select({
-      id: feedItems.id,
-      url: feedItems.url,
-      title: feedItems.title,
-      author: feedItems.author,
-      snippet: feedItems.snippet,
-      fullContentHtml: feedItems.fullContentHtml,
-      fullContentMarkdown: feedItems.fullContentMarkdown,
-      isFullFetched: feedItems.isFullFetched,
-      videoId: feedItems.videoId,
-      mediaType: feedItems.mediaType,
-    })
+  const targetIds = db
+    .select({ id: feedItems.id })
     .from(feedItems)
     .innerJoin(feeds, eq(feedItems.feedId, feeds.id))
     .where(whereConditions)
     .orderBy(desc(feedItems.publishedAt), desc(feedItems.createdAt))
     .limit(limit)
-    .all();
+    .all()
+    .map((r) => r.id);
 
   let cleanedStoredCount = 0;
   let refetchedCount = 0;
@@ -1409,162 +1425,198 @@ To close the gap against machine-speed threats, the report outlines four operati
 
   logger.info(
     "Rehydrate",
-    `Starting rehydration & cleaning for ${items.length} targeted articles...`
+    `Starting rehydration & cleaning for ${targetIds.length} targeted articles...`
   );
 
-  for (const item of items) {
-    let needsUpdate = false;
-    const updatePayload: any = {};
+  const REHYDRATE_BATCH_SIZE = 50;
+  for (let offset = 0; offset < targetIds.length; offset += REHYDRATE_BATCH_SIZE) {
+    const batchIds = targetIds.slice(offset, offset + REHYDRATE_BATCH_SIZE);
+    const batchItems = db
+      .select({
+        id: feedItems.id,
+        url: feedItems.url,
+        title: feedItems.title,
+        author: feedItems.author,
+        snippet: feedItems.snippet,
+        fullContentHtml: feedItems.fullContentHtml,
+        fullContentMarkdown: feedItems.fullContentMarkdown,
+        isFullFetched: feedItems.isFullFetched,
+        videoId: feedItems.videoId,
+        mediaType: feedItems.mediaType,
+      })
+      .from(feedItems)
+      .where(inArray(feedItems.id, batchIds))
+      .all();
 
-    // 0. Clean & sanitize author
-    if (item.author) {
-      const cleaned = cleanAuthor(item.author);
-      if (cleaned !== item.author) {
-        updatePayload.author = cleaned;
-        needsUpdate = true;
-      }
-    }
+    for (let i = 0; i < batchItems.length; i++) {
+      const item = batchItems[i];
+      let needsUpdate = false;
+      const updatePayload: any = {};
 
-    // 1. YouTube video detection and mediaType segregation
-    const isYt = item.url.includes("youtube.com") || item.url.includes("youtu.be");
-    if (isYt) {
-      const match = item.url.match(/(?:embed\/|watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-      const vid = match ? match[1] : undefined;
-      if (vid && item.videoId !== vid) {
-        updatePayload.videoId = vid;
-        needsUpdate = true;
+      // 0. Clean & sanitize author
+      if (item.author) {
+        const cleaned = cleanAuthor(item.author);
+        if (cleaned !== item.author) {
+          updatePayload.author = cleaned;
+          needsUpdate = true;
+        }
       }
-      if (item.mediaType !== "video") {
-        updatePayload.mediaType = "video";
-        needsUpdate = true;
-        videosTaggedCount++;
-      }
-    }
 
-    // 2. Decode raw HTML entities in title & snippet
-    if (item.title && /&(?:#\d+|amp|quot|lt|gt|#39|apos);/i.test(item.title)) {
-      const decodedTitle = decodeHtmlEntities(item.title);
-      if (decodedTitle !== item.title) {
-        updatePayload.title = decodedTitle;
-        needsUpdate = true;
-        entitiesDecodedCount++;
+      // 1. YouTube video detection and mediaType segregation
+      const isYt = item.url.includes("youtube.com") || item.url.includes("youtu.be");
+      if (isYt) {
+        const match = item.url.match(/(?:embed\/|watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+        const vid = match ? match[1] : undefined;
+        if (vid && item.videoId !== vid) {
+          updatePayload.videoId = vid;
+          needsUpdate = true;
+        }
+        if (item.mediaType !== "video") {
+          updatePayload.mediaType = "video";
+          needsUpdate = true;
+          videosTaggedCount++;
+        }
       }
-    }
-    if (
-      item.snippet &&
-      (/&(?:#\d+|amp|quot|lt|gt|#39|apos);/i.test(item.snippet) ||
-        item.snippet.includes("{padding") ||
-        item.snippet.includes("@media") ||
-        item.snippet.includes(".kt-") ||
-        item.snippet.includes(".kadence-"))
-    ) {
-      const cleanedSnippet = extractSnippet(item.snippet, item.fullContentHtml);
-      if (cleanedSnippet && cleanedSnippet !== item.snippet) {
-        updatePayload.snippet = cleanedSnippet;
-        needsUpdate = true;
-      }
-    }
 
-    // 2b. Synthesize missing snippet from content
-    if (!item.snippet || item.snippet.trim().length === 0) {
-      const synthesized = extractSnippet(item.fullContentHtml, item.fullContentMarkdown);
-      if (synthesized.length > 0) {
-        updatePayload.snippet = synthesized;
-        needsUpdate = true;
+      // 2. Decode raw HTML entities in title & snippet
+      if (item.title && /&(?:#\d+|amp|quot|lt|gt|#39|apos);/i.test(item.title)) {
+        const decodedTitle = decodeHtmlEntities(item.title);
+        if (decodedTitle !== item.title) {
+          updatePayload.title = decodedTitle;
+          needsUpdate = true;
+          entitiesDecodedCount++;
+        }
       }
-    }
-
-    // 3. Clean stored HTML and Markdown in-place (never overwrite with empty content)
-    let effectiveHtml = item.fullContentHtml;
-    if (item.fullContentHtml) {
-      const cleanedHtml = cleanArticleHtml(item.fullContentHtml, item.title);
-      if (cleanedHtml && cleanedHtml.length > 50 && cleanedHtml !== item.fullContentHtml) {
-        updatePayload.fullContentHtml = cleanedHtml;
-        effectiveHtml = cleanedHtml;
-        needsUpdate = true;
-      }
-    }
-    if (item.fullContentMarkdown) {
-      // If Markdown had empty-alt images corrupted into standalone '!' lines and HTML has <img> tags, regenerate Markdown from cleaned HTML
       if (
-        /(?:^|\n)!\s*(?:\n|$)/.test(item.fullContentMarkdown) &&
-        effectiveHtml &&
-        /<img\b/i.test(effectiveHtml)
+        item.snippet &&
+        (/&(?:#\d+|amp|quot|lt|gt|#39|apos);/i.test(item.snippet) ||
+          item.snippet.includes("{padding") ||
+          item.snippet.includes("@media") ||
+          item.snippet.includes(".kt-") ||
+          item.snippet.includes(".kadence-"))
       ) {
-        try {
-          const regeneratedMd = cleanArticleMarkdown(turndown.turndown(effectiveHtml), item.title);
-          if (regeneratedMd && regeneratedMd.length > 50 && regeneratedMd !== item.fullContentMarkdown) {
-            updatePayload.fullContentMarkdown = regeneratedMd;
-            needsUpdate = true;
+        const cleanedSnippet = extractSnippet(item.snippet, item.fullContentHtml);
+        if (cleanedSnippet && cleanedSnippet !== item.snippet) {
+          updatePayload.snippet = cleanedSnippet;
+          needsUpdate = true;
+        }
+      }
+
+      // 2b. Synthesize missing snippet from content
+      if (!item.snippet || item.snippet.trim().length === 0) {
+        const synthesized = extractSnippet(item.fullContentHtml, item.fullContentMarkdown);
+        if (synthesized.length > 0) {
+          updatePayload.snippet = synthesized;
+          needsUpdate = true;
+        }
+      }
+
+      // 3. Clean stored HTML and Markdown in-place (never overwrite with empty content)
+      let effectiveHtml = item.fullContentHtml;
+      if (item.fullContentHtml) {
+        const cleanedHtml = cleanArticleHtml(item.fullContentHtml, item.title);
+        if (cleanedHtml && cleanedHtml.length > 50 && cleanedHtml !== item.fullContentHtml) {
+          updatePayload.fullContentHtml = cleanedHtml;
+          effectiveHtml = cleanedHtml;
+          needsUpdate = true;
+        }
+      }
+      if (item.fullContentMarkdown) {
+        // If Markdown had empty-alt images corrupted into standalone '!' lines and HTML has <img> tags, regenerate Markdown from cleaned HTML
+        if (
+          /(?:^|\n)!\s*(?:\n|$)/.test(item.fullContentMarkdown) &&
+          effectiveHtml &&
+          /<img\b/i.test(effectiveHtml)
+        ) {
+          try {
+            const regeneratedMd = cleanArticleMarkdown(
+              turndown.turndown(effectiveHtml),
+              item.title
+            );
+            if (
+              regeneratedMd &&
+              regeneratedMd.length > 50 &&
+              regeneratedMd !== item.fullContentMarkdown
+            ) {
+              updatePayload.fullContentMarkdown = regeneratedMd;
+              needsUpdate = true;
+            }
+          } catch {
+            const cleanedMd = cleanArticleMarkdown(item.fullContentMarkdown, item.title);
+            if (cleanedMd && cleanedMd.length > 50 && cleanedMd !== item.fullContentMarkdown) {
+              updatePayload.fullContentMarkdown = cleanedMd;
+              needsUpdate = true;
+            }
           }
-        } catch {
+        } else {
           const cleanedMd = cleanArticleMarkdown(item.fullContentMarkdown, item.title);
           if (cleanedMd && cleanedMd.length > 50 && cleanedMd !== item.fullContentMarkdown) {
             updatePayload.fullContentMarkdown = cleanedMd;
             needsUpdate = true;
           }
         }
-      } else {
-        const cleanedMd = cleanArticleMarkdown(item.fullContentMarkdown, item.title);
-        if (cleanedMd && cleanedMd.length > 50 && cleanedMd !== item.fullContentMarkdown) {
-          updatePayload.fullContentMarkdown = cleanedMd;
-          needsUpdate = true;
+      }
+
+      // 3b. If Markdown is missing but rich HTML is present, convert to clean Markdown
+      if (
+        !item.fullContentMarkdown &&
+        item.fullContentHtml &&
+        item.fullContentHtml.length > 200 &&
+        !isYt
+      ) {
+        try {
+          const rawMd = turndown.turndown(item.fullContentHtml);
+          const cleanedMd = cleanArticleMarkdown(rawMd, item.title);
+          if (cleanedMd && cleanedMd.length > 200) {
+            updatePayload.fullContentMarkdown = cleanedMd;
+            if (cleanedMd.length >= 800) {
+              updatePayload.isFullFetched = true;
+            }
+            needsUpdate = true;
+          }
+        } catch {
+          // ignore
         }
       }
-    }
 
-    // 3b. If Markdown is missing but rich HTML is present, convert to clean Markdown
-    if (
-      !item.fullContentMarkdown &&
-      item.fullContentHtml &&
-      item.fullContentHtml.length > 200 &&
-      !isYt
-    ) {
-      try {
-        const rawMd = turndown.turndown(item.fullContentHtml);
-        const cleanedMd = cleanArticleMarkdown(rawMd, item.title);
-        if (cleanedMd && cleanedMd.length > 200) {
-          updatePayload.fullContentMarkdown = cleanedMd;
-          if (cleanedMd.length >= 800) {
+      // 4. Only perform remote web extraction when explicitly requested via shouldRefetch
+      if (shouldRefetch && !isYt) {
+        try {
+          const extracted = await extractReadableContent(item.url);
+          if (extracted && extracted.contentHtml && extracted.contentHtml.length > 50) {
+            updatePayload.fullContentHtml = extracted.contentHtml;
+            updatePayload.fullContentMarkdown = extracted.contentMarkdown;
             updatePayload.isFullFetched = true;
+            if (extracted.videoId && !item.videoId) {
+              updatePayload.videoId = extracted.videoId;
+              updatePayload.mediaType = "video";
+            }
+            needsUpdate = true;
+            refetchedCount++;
           }
-          needsUpdate = true;
+        } catch (err: any) {
+          logger.warn("Rehydrate", `Failed to re-fetch "${item.title}": ${err.message}`);
         }
-      } catch {
-        // ignore
+      }
+
+      if (needsUpdate) {
+        db.update(feedItems).set(updatePayload).where(eq(feedItems.id, item.id)).run();
+        cleanedStoredCount++;
+      }
+
+      if ((i + 1) % 10 === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
       }
     }
 
-    // 4. Only perform remote web extraction when explicitly requested via shouldRefetch
-    if (shouldRefetch && !isYt) {
-      try {
-        const extracted = await extractReadableContent(item.url);
-        if (extracted && extracted.contentHtml && extracted.contentHtml.length > 50) {
-          updatePayload.fullContentHtml = extracted.contentHtml;
-          updatePayload.fullContentMarkdown = extracted.contentMarkdown;
-          updatePayload.isFullFetched = true;
-          if (extracted.videoId && !item.videoId) {
-            updatePayload.videoId = extracted.videoId;
-            updatePayload.mediaType = "video";
-          }
-          needsUpdate = true;
-          refetchedCount++;
-        }
-      } catch (err: any) {
-        logger.warn("Rehydrate", `Failed to re-fetch "${item.title}": ${err.message}`);
-      }
-    }
-
-    if (needsUpdate) {
-      db.update(feedItems).set(updatePayload).where(eq(feedItems.id, item.id)).run();
-      cleanedStoredCount++;
-    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
 
   // Also sanitize any saved reading_list items in-place
   try {
     const savedRows = db.select().from(readingList).all();
-    for (const row of savedRows) {
+    for (let i = 0; i < savedRows.length; i++) {
+      const row = savedRows[i];
       let rowChanged = false;
       const rowUpdate: Record<string, any> = {};
       if (row.fullContentHtml) {
@@ -1590,14 +1642,18 @@ To close the gap against machine-speed threats, the report outlines four operati
       if (rowChanged) {
         db.update(readingList).set(rowUpdate).where(eq(readingList.id, row.id)).run();
       }
+
+      if ((i + 1) % 10 === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
     }
   } catch {
     // ignore
   }
 
   const durationMs = Date.now() - startTime;
-  logger.sync("Rehydrate", `Finished rehydrating ${items.length} items in ${durationMs}ms`, {
-    totalTargeted: items.length,
+  logger.sync("Rehydrate", `Finished rehydrating ${targetIds.length} items in ${durationMs}ms`, {
+    totalTargeted: targetIds.length,
     cleanedStoredCount,
     refetchedCount,
     videosTaggedCount,
@@ -1606,7 +1662,7 @@ To close the gap against machine-speed threats, the report outlines four operati
   });
 
   return {
-    totalTargeted: items.length,
+    totalTargeted: targetIds.length,
     cleanedStoredCount,
     refetchedCount,
     videosTaggedCount,
@@ -1618,7 +1674,9 @@ To close the gap against machine-speed threats, the report outlines four operati
 /**
  * Purges YouTube Shorts from the database across YouTube URLs, titles, and snippets.
  */
-export function purgeYouTubeShorts(targetDb: { prepare: (sql: string) => any } = sqlite): { deletedCount: number } {
+export function purgeYouTubeShorts(targetDb: { prepare: (sql: string) => any } = sqlite): {
+  deletedCount: number;
+} {
   try {
     const deletedCount = purgeYouTubeShortsFromDb(targetDb);
     if (deletedCount > 0) {
