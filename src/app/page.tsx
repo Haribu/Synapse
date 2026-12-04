@@ -17,6 +17,7 @@ import { UndoToast, UndoAction } from "@/components/UndoToast";
 import {
   BacklogCandidate,
   evaluateWipCapacity,
+  getLocalDateKey,
   selectTriageZeroPivotItem,
 } from "@/lib/utils/backlog-nudges";
 import {
@@ -91,6 +92,27 @@ export default function HomePage() {
   const [savedWatchLaterCount, setSavedWatchLaterCount] = useState<number>(0);
   const [savedResearchItems, setSavedResearchItems] = useState<BacklogCandidate[]>([]);
   const [wipCapPrompt, setWipCapPrompt] = useState<WipCapPromptState | null>(null);
+  const [backlogClearedToday, setBacklogClearedToday] = useState<boolean>(false);
+  const [videoNudgeSnoozed, setVideoNudgeSnoozed] = useState<boolean>(false);
+
+  const backlogCandidates = useMemo(
+    () => [...savedResearchItems, ...savedStarredItems],
+    [savedResearchItems, savedStarredItems]
+  );
+
+  const markBacklogClearedToday = useCallback(() => {
+    setBacklogClearedToday(true);
+    try {
+      localStorage.setItem("synapse_backlog_cleared_date", getLocalDateKey());
+    } catch {}
+  }, []);
+
+  const handleSnoozeVideoNudge = useCallback(() => {
+    setVideoNudgeSnoozed(true);
+    try {
+      sessionStorage.setItem("synapse_video_nudge_snoozed", "1");
+    } catch {}
+  }, []);
 
   const formatResearchFeedTitle = (sourceContext?: string | null) => {
     if (!sourceContext) return "Deep Research";
@@ -169,6 +191,12 @@ export default function HomePage() {
     if (savedIl) setItemListWidth(Math.max(260, Math.min(600, parseInt(savedIl, 10))));
     const savedSbCollapsed = localStorage.getItem("synapse_sidebar_collapsed");
     if (savedSbCollapsed === "true") setSidebarCollapsed(true);
+    try {
+      setBacklogClearedToday(
+        localStorage.getItem("synapse_backlog_cleared_date") === getLocalDateKey()
+      );
+      setVideoNudgeSnoozed(sessionStorage.getItem("synapse_video_nudge_snoozed") === "1");
+    } catch {}
     refreshUserProfile();
 
     // Check for onboarding / welcome preview URL flag (?onboarding=preview, ?welcome=preview, etc.)
@@ -522,6 +550,20 @@ export default function HomePage() {
       await patchItem(idsToUpdate, { isRead });
       const updateSet = new Set(idsToUpdate);
       setItems((prev) => prev.map((it) => (updateSet.has(it.id) ? { ...it, isRead } : it)));
+      if (isRead) {
+        const savedIds = new Set([...savedStarredItems, ...savedResearchItems].map((it) => it.id));
+        const savedUrls = new Set(
+          [...savedStarredItems, ...savedResearchItems].map((it) => it.url).filter(Boolean)
+        );
+        const completedSaved = idsToUpdate.some((targetId) => {
+          if (savedIds.has(targetId)) return true;
+          const matched = items.find((it) => it.id === targetId);
+          return Boolean(matched?.url && savedUrls.has(matched.url));
+        });
+        if (completedSaved) {
+          markBacklogClearedToday();
+        }
+      }
       refreshFeedsAndBoards();
     } catch (err) {
       console.error("Failed to toggle read", err);
@@ -538,12 +580,20 @@ export default function HomePage() {
       // Update local state immediately so rapid view switches or multi-unstar clicks never show stale state
       setItems((prev) =>
         prev.map((it) =>
-          it.id === id || (targetItem?.url && it.url === targetItem.url)
-            ? { ...it, isStarred }
-            : it
+          it.id === id || (targetItem?.url && it.url === targetItem.url) ? { ...it, isStarred } : it
         )
       );
       if (!isStarred) {
+        const wasSaved =
+          savedStarredItems.some(
+            (it) => it.id === id || (targetItem?.url && it.url === targetItem.url)
+          ) ||
+          savedResearchItems.some(
+            (it) => it.id === id || (targetItem?.url && it.url === targetItem.url)
+          );
+        if (wasSaved) {
+          markBacklogClearedToday();
+        }
         setSavedStarredItems((prev) =>
           prev.filter((it) => it.id !== id && (!targetItem?.url || it.url !== targetItem.url))
         );
@@ -696,6 +746,7 @@ export default function HomePage() {
 
   const handleDropBacklogCandidate = async (candidate: BacklogCandidate) => {
     const candidateUrl = candidate.url;
+    markBacklogClearedToday();
 
     if (candidate.sourceQueue === "research_inbox") {
       const removedResearch = savedResearchItems.find((it) => it.id === candidate.id);
@@ -762,6 +813,7 @@ export default function HomePage() {
 
   const handleDeclareBankruptcy = async (staleItems: any[]) => {
     if (!staleItems || staleItems.length === 0) return;
+    markBacklogClearedToday();
     const staleIds = staleItems.map((it) => it.id);
     const staleSet = new Set(staleIds);
     const previousItems = [...items];
@@ -773,9 +825,7 @@ export default function HomePage() {
         (!it.feedId && !it.isStarred)
     );
     const researchIds = researchItemsToRestore.map((it) => it.id);
-    const starredIds = staleItems
-      .filter((it) => !researchIds.includes(it.id))
-      .map((it) => it.id);
+    const starredIds = staleItems.filter((it) => !researchIds.includes(it.id)).map((it) => it.id);
 
     setItems((prev) => prev.filter((it) => !staleSet.has(it.id)));
     setSavedResearchItems((prev) => prev.filter((it) => !staleSet.has(it.id)));
@@ -882,6 +932,7 @@ export default function HomePage() {
       (selectedView === "reading_queue" && removedItem.sourceQueue === "research_inbox")
     ) {
       // Optimistically hide from UI and commit immediately so navigation never drops the delete
+      markBacklogClearedToday();
       setItems((prev) => prev.filter((it) => it.id !== id));
       setSavedResearchItems((prev) => prev.filter((it) => it.id !== id));
       if (selectedItemId === id) setSelectedItemId(null);
@@ -1277,7 +1328,7 @@ export default function HomePage() {
                 }}
                 isSidebarCollapsed={sidebarCollapsed}
                 workDigestName={userProfile?.workDigestName || "Work"}
-                backlogCandidates={[...savedResearchItems, ...savedStarredItems]}
+                backlogCandidates={backlogCandidates}
                 onSelectBacklogCandidate={handleSelectBacklogCandidate}
                 onDropBacklogCandidate={handleDropBacklogCandidate}
                 onDeclareBankruptcy={handleDeclareBankruptcy}
@@ -1333,6 +1384,18 @@ export default function HomePage() {
                 onToggleFocusReader={() => setItemListCollapsed((prev) => !prev)}
                 isFocusReader={itemListCollapsed}
                 workDigestName={userProfile?.workDigestName || "Work"}
+                backlogCandidates={backlogCandidates}
+                onSelectBacklogCandidate={handleSelectBacklogCandidate}
+                onDropBacklogCandidate={handleDropBacklogCandidate}
+                videoNudgeClearedToday={backlogClearedToday}
+                videoNudgeSnoozed={videoNudgeSnoozed}
+                onSnoozeVideoNudge={handleSnoozeVideoNudge}
+                isBacklogContext={
+                  selectedView === "watch_later" ||
+                  selectedView === "starred" ||
+                  selectedView === "reading_list" ||
+                  selectedView === "reading_queue"
+                }
               />
             </div>
           </div>
@@ -1413,13 +1476,13 @@ export default function HomePage() {
                           ? "Deep Research"
                           : selectedView === "starred"
                             ? "Starred Articles"
-                          : selectedView === "watch_later"
-                            ? "Watch Later (Videos)"
-                            : selectedView === "work"
-                              ? "Work Items"
-                              : selectedView === "unread"
-                                ? "Unread"
-                                : "All Articles"
+                            : selectedView === "watch_later"
+                              ? "Watch Later (Videos)"
+                              : selectedView === "work"
+                                ? "Work Items"
+                                : selectedView === "unread"
+                                  ? "Unread"
+                                  : "All Articles"
         }
       />
 

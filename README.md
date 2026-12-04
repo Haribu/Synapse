@@ -1,7 +1,7 @@
 # Synapse — Private, AI-Native RSS++ Reader & Knowledge Engine
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Version: 1.5.1](https://img.shields.io/badge/Version-1.5.1-emerald.svg)](./package.json)
+[![Version: 1.6.0](https://img.shields.io/badge/Version-1.6.0-emerald.svg)](./package.json)
 [![CI](https://github.com/Haribu/synapse/actions/workflows/ci.yml/badge.svg)](https://github.com/Haribu/synapse/actions)
 [![Container](https://img.shields.io/badge/GHCR-ghcr.io%2Fharibu%2Fsynapse-blue)](https://github.com/Haribu/synapse/pkgs/container/synapse)
 [![MCP](https://img.shields.io/badge/MCP-Native_Server-8A2BE2)](./scripts/mcp-server.ts)
@@ -65,7 +65,7 @@ When you first launch Synapse, the interactive onboarding wizard guides you thro
 - **Warm Paper & Deep Obsidian Ink:** Low-glare palettes engineered for sustained reading comfort.
 - **Self-Hosted OpenDyslexic Typography:** Served locally (`@font-face`) with real-time controls for font sizing, line height, letter spacing, and column width.
 - **Active Dwell Attention Telemetry:** Accurately measures digested words against your reading speed (WPM) with page-visibility and 60-second inactivity watchdogs.
-- **Anti-Collector Backlog Digestion Engine:** Combats the "Collector's Fallacy" with a unified, expandable **Reading Queue** (`Deep Research` + `Starred Articles`, excluding videos), live WIP capacity caps (`count/cap`) with a "One-In, One-Out" swap modal, a daily **From Your Vault** spotlight pinned in Triage, a **Triage Zero Deep Read Pivot Card**, and 14-day article half-life decay with 1-click **Bankruptcy Sweep** (protected by 5-second Undo).
+- **Anti-Collector Backlog Digestion Engine:** Combats the "Collector's Fallacy" with a unified, expandable **Reading Queue** (`Deep Research` + `Starred Articles`, excluding videos), live WIP capacity caps (`count/cap`) with a "One-In, One-Out" swap modal, a daily **From Your Vault** spotlight pinned in Triage, a **Triage Zero Deep Read Pivot Card**, a toggleable **Pre-Play YouTube Backlog Nudge** on unsaved videos, and 14-day article half-life decay with 1-click **Bankruptcy Sweep** (protected by 5-second Undo).
 - **Knowledge Synthesis:** 1-click note export with YAML frontmatter directly into a mounted `/obsidian-vault`, or automatic fallback to browser `.md` downloads.
 
 ### 📱 Multi-Device PWA & Mobile Sync Experience
@@ -138,21 +138,21 @@ Every frontend action is backed by an atomic REST endpoint returning clean JSON.
 
 Copy `.env.example` to `.env` to customize your instance:
 
-| Variable                    | Default        | Description                                                              |
-| :-------------------------- | :------------- | :----------------------------------------------------------------------- |
-| `HOST_PORT`                 | `3000`         | Port on host mapped to Synapse container (e.g. `127.0.0.1:3005`)         |
-| `SYNAPSE_DATA_DIR`          | `/app/data`    | Database directory inside the container                                  |
-| `SYNAPSE_BACKUP_DIR`        | `/app/backups` | Automatic snapshot backups directory                                     |
-| `SYNAPSE_API_KEY`           | _empty_        | Pre-shared Bearer token for automated AI agent & MCP server access       |
-| `OBSIDIAN_VAULT_PATH`       | _empty_        | Mount path to Obsidian vault (e.g. `/obsidian-vault`)                    |
-| `AUTH_MODE`                 | `none`         | Authentication mode: `none`, `cloudflare`, or `header`                   |
-| `ALLOWED_EMAILS`            | _empty_        | Whitelist of user emails for Cloudflare Access                           |
-| `GOOGLE_OAUTH_ACCESS_TOKEN` | _empty_        | Optional Google Docs & Drive export token                                |
-| `SYNAPSE_AI_ENABLED`        | _empty_        | Set to `false` to explicitly disable AI story grouping                   |
-| `SYNAPSE_AI_BASE_URL`       | _empty_        | Optional OpenAI-compatible base URL (e.g. Gemini AI Studio or local Ollama) |
-| `SYNAPSE_AI_API_KEY`        | _empty_        | Optional API key for AI story grouping (omit for zero-call deterministic fallback) |
-| `SYNAPSE_AI_MODEL`          | `gemini-3.5-flash-lite` | Model identifier when `SYNAPSE_AI_API_KEY` is configured       |
-| `NEXT_PUBLIC_GITHUB_REPO_URL` | `https://github.com/Haribu/synapse` | Upstream repository for raising GitHub issues from the UI |
+| Variable                      | Default                             | Description                                                                        |
+| :---------------------------- | :---------------------------------- | :--------------------------------------------------------------------------------- |
+| `HOST_PORT`                   | `3000`                              | Port on host mapped to Synapse container (e.g. `127.0.0.1:3005`)                   |
+| `SYNAPSE_DATA_DIR`            | `/app/data`                         | Database directory inside the container                                            |
+| `SYNAPSE_BACKUP_DIR`          | `/app/backups`                      | Automatic snapshot backups directory                                               |
+| `SYNAPSE_API_KEY`             | _empty_                             | Pre-shared Bearer token for automated AI agent & MCP server access                 |
+| `OBSIDIAN_VAULT_PATH`         | _empty_                             | Mount path to Obsidian vault (e.g. `/obsidian-vault`)                              |
+| `AUTH_MODE`                   | `none`                              | Authentication mode: `none`, `cloudflare`, or `header`                             |
+| `ALLOWED_EMAILS`              | _empty_                             | Whitelist of user emails for Cloudflare Access                                     |
+| `GOOGLE_OAUTH_ACCESS_TOKEN`   | _empty_                             | Optional Google Docs & Drive export token                                          |
+| `SYNAPSE_AI_ENABLED`          | _empty_                             | Set to `false` to explicitly disable AI story grouping                             |
+| `SYNAPSE_AI_BASE_URL`         | _empty_                             | Optional OpenAI-compatible base URL (e.g. Gemini AI Studio or local Ollama)        |
+| `SYNAPSE_AI_API_KEY`          | _empty_                             | Optional API key for AI story grouping (omit for zero-call deterministic fallback) |
+| `SYNAPSE_AI_MODEL`            | `gemini-3.5-flash-lite`             | Model identifier when `SYNAPSE_AI_API_KEY` is configured                           |
+| `NEXT_PUBLIC_GITHUB_REPO_URL` | `https://github.com/Haribu/synapse` | Upstream repository for raising GitHub issues from the UI                          |
 
 ### 💬 Dual-Mode Feedback & Idea Logging
 

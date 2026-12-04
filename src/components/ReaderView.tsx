@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   FileText,
   ExternalLink,
@@ -12,11 +12,18 @@ import {
   AlertTriangle,
   Check,
   Play,
+  BookOpen,
+  Clock,
 } from "lucide-react";
 import { decodeHtmlEntities } from "@/lib/utils/decode";
 import { cleanArticleHtml } from "@/lib/utils/clean-article";
 import { marked } from "marked";
 import { AccessibilitySettings } from "@/lib/utils/accessibility";
+import {
+  BacklogCandidate,
+  selectShortBacklogArticleForVideoNudge,
+  shouldShowVideoBacklogNudge,
+} from "@/lib/utils/backlog-nudges";
 import { isSponsoredContent } from "@/lib/utils/sponsored";
 import { useDwellTracker } from "@/hooks/useDwellTracker";
 
@@ -69,6 +76,13 @@ export interface ReaderViewProps {
   onToggleFocusReader?: () => void;
   isFocusReader?: boolean;
   workDigestName?: string;
+  backlogCandidates?: BacklogCandidate[];
+  onSelectBacklogCandidate?: (candidate: BacklogCandidate) => void;
+  onDropBacklogCandidate?: (candidate: BacklogCandidate) => void;
+  videoNudgeClearedToday?: boolean;
+  videoNudgeSnoozed?: boolean;
+  onSnoozeVideoNudge?: () => void;
+  isBacklogContext?: boolean;
   onSaveToResearch?: (payload: {
     url: string;
     title: string;
@@ -98,6 +112,13 @@ export function ReaderView({
   onToggleFocusReader,
   isFocusReader,
   workDigestName,
+  backlogCandidates,
+  onSelectBacklogCandidate,
+  onDropBacklogCandidate,
+  videoNudgeClearedToday,
+  videoNudgeSnoozed,
+  onSnoozeVideoNudge,
+  isBacklogContext,
   onSaveToResearch,
 }: ReaderViewProps) {
   const [hydrating, setHydrating] = useState(false);
@@ -162,6 +183,14 @@ export function ReaderView({
 
   // Track dwell time and classify engagement (<10s flick, 10-29s skim, >=30s read)
   useDwellTracker(item);
+
+  const videoNudgeCandidate = useMemo(
+    () =>
+      selectShortBacklogArticleForVideoNudge(backlogCandidates ?? [], {
+        excludeIds: item ? [item.id] : [],
+      }),
+    [backlogCandidates, item?.id]
+  );
 
   // Sync state when item changes
   useEffect(() => {
@@ -432,7 +461,9 @@ export function ReaderView({
           });
         }
       } else {
-        setHydrateError(data.details || data.error || "Could not extract full content from this URL");
+        setHydrateError(
+          data.details || data.error || "Could not extract full content from this URL"
+        );
       }
     } catch (err: any) {
       console.error("Hydration failed", err);
@@ -671,11 +702,7 @@ export function ReaderView({
   };
 
   // Save Link to Reading List or Work Backlog
-  const handleSaveLinkToReadingList = async (
-    url: string,
-    contextText: string,
-    isWork = false
-  ) => {
+  const handleSaveLinkToReadingList = async (url: string, contextText: string, isWork = false) => {
     try {
       const isGeneric =
         /^(?:read\s+more|continue\s+reading|link|here|source|click\s+here|article)[\s\W]*$/i.test(
@@ -709,9 +736,7 @@ export function ReaderView({
         }),
       });
       setLinkMenu(null);
-      setLinkSavedToast(
-        isWork ? "Saved link to Work Backlog" : "Saved link to Research Inbox"
-      );
+      setLinkSavedToast(isWork ? "Saved link to Work Backlog" : "Saved link to Research Inbox");
       setTimeout(() => setLinkSavedToast(null), 3000);
     } catch (err) {
       console.error("Failed to save to reading list", err);
@@ -727,8 +752,18 @@ export function ReaderView({
           /(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
         )?.[1]
       : item.url?.match(
-            /^(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
-          )?.[1] || null;
+          /^(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+        )?.[1] || null;
+
+  const isSavedVideo = Boolean(item.isStarred) || Boolean(isBacklogContext);
+  const showVideoNudge = shouldShowVideoBacklogNudge({
+    enabled: a11ySettings?.enableVideoBacklogNudge ?? true,
+    isVideoItem: Boolean(effectiveVideoId),
+    isSavedVideo,
+    clearedBacklogToday: Boolean(videoNudgeClearedToday),
+    snoozedThisSession: Boolean(videoNudgeSnoozed),
+    candidate: videoNudgeCandidate,
+  });
 
   let displayHtml = cleanArticleHtml(currentFullHtml || item.snippet || "", item.title);
   const plainTextLen = displayHtml.replace(/<[^>]*>/g, "").trim().length;
@@ -1121,9 +1156,15 @@ export function ReaderView({
             )}
           </div>
 
-          {/* Embedded Video Player if YouTube (click-to-load facade + keyed iframe) */}
+          {/* Embedded Video Player if YouTube (click-to-load facade + keyed iframe + optional backlog nudge) */}
           {effectiveVideoId && (
-            <div className="mb-8 rounded-xl overflow-hidden aspect-video bg-black shadow-2xl border border-slate-200 dark:border-slate-800">
+            <div
+              className={`relative mb-8 rounded-xl overflow-hidden bg-black shadow-2xl border border-slate-200 dark:border-slate-800 ${
+                !videoLoaded && showVideoNudge && videoNudgeCandidate
+                  ? "min-h-[260px] sm:min-h-0 sm:aspect-video"
+                  : "aspect-video"
+              }`}
+            >
               {videoLoaded ? (
                 <iframe
                   key={effectiveVideoId}
@@ -1134,6 +1175,85 @@ export function ReaderView({
                   allowFullScreen
                   referrerPolicy="strict-origin-when-cross-origin"
                 />
+              ) : showVideoNudge && videoNudgeCandidate ? (
+                <div className="relative w-full h-full min-h-[260px] flex items-center justify-center p-4 sm:p-6">
+                  <img
+                    src={`https://i.ytimg.com/vi/${effectiveVideoId}/maxresdefault.jpg`}
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (!img.dataset.fallback) {
+                        img.dataset.fallback = "1";
+                        img.src = `https://i.ytimg.com/vi/${effectiveVideoId}/hqdefault.jpg`;
+                      }
+                    }}
+                    alt={item.title}
+                    className="absolute inset-0 w-full h-full object-cover opacity-30 blur-[2px] scale-105 pointer-events-none"
+                    loading="lazy"
+                  />
+                  <div className="absolute inset-0 bg-slate-950/75 pointer-events-none" />
+
+                  <div className="relative z-10 w-full max-w-lg rounded-2xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 p-4 sm:p-5 shadow-2xl space-y-3.5 text-left">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-amber-300">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>
+                          Backlog First · Saved {videoNudgeCandidate.ageDays}d ago · ~
+                          {videoNudgeCandidate.readingMinutes} min read
+                        </span>
+                      </span>
+                    </div>
+
+                    <p className="text-xs sm:text-sm font-medium text-slate-200">
+                      Before you hit play — knock out a quick saved read?
+                    </p>
+
+                    <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-2.5 space-y-1">
+                      <div className="text-xs sm:text-sm font-semibold text-white line-clamp-2">
+                        {decodeHtmlEntities(videoNudgeCandidate.title)}
+                      </div>
+                      {videoNudgeCandidate.feedTitle && (
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {videoNudgeCandidate.feedTitle}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectBacklogCandidate?.(videoNudgeCandidate)}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm transition-all active:scale-95 cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>Read this first (~{videoNudgeCandidate.readingMinutes}m)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSnoozeVideoNudge?.();
+                          setVideoLoaded(true);
+                        }}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-slate-700 text-slate-100 border border-slate-700 transition-all active:scale-95 cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Play video</span>
+                      </button>
+
+                      {onDropBacklogCandidate && (
+                        <button
+                          type="button"
+                          onClick={() => onDropBacklogCandidate(videoNudgeCandidate)}
+                          aria-label="Drop article from backlog"
+                          title="Drop from backlog"
+                          className="ml-auto p-2 rounded-xl text-slate-400 hover:text-rose-300 hover:bg-slate-800/80 border border-transparent hover:border-slate-700 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
               ) : (
                 <button
                   type="button"

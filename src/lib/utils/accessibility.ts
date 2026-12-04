@@ -14,6 +14,7 @@ export interface AccessibilitySettings {
   researchCap: number;
   staleDaysThreshold: number;
   enableTriageSpotlight: boolean;
+  enableVideoBacklogNudge: boolean;
 }
 
 export const DEFAULT_A11Y_SETTINGS: AccessibilitySettings = {
@@ -32,6 +33,7 @@ export const DEFAULT_A11Y_SETTINGS: AccessibilitySettings = {
   researchCap: 10,
   staleDaysThreshold: 14,
   enableTriageSpotlight: true,
+  enableVideoBacklogNudge: true,
 };
 
 const STORAGE_KEY = "synapse_accessibility_settings";

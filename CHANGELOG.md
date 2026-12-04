@@ -6,9 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+
+## [1.6.0] - 2026-12-04
+
+### Added
+
+- **Pre-Play YouTube Backlog Nudge (`src/lib/utils/backlog-nudges.ts`, `src/lib/utils/accessibility.ts`, `src/components/SettingsView.tsx`, `src/components/ReaderView.tsx`, `src/app/page.tsx`):**
+  - Added `isVideoCandidate`, `getLocalDateKey`, `selectShortBacklogArticleForVideoNudge`, and `shouldShowVideoBacklogNudge` to match unsaved YouTube videos with the oldest short (`<= 5 min`) saved text article from Starred or Deep Research queues.
+  - Rendered an inline pre-play nudge card over the YouTube click-to-load facade with 1-click jump to the saved article, 1-click **Play video** (which snoozes the nudge for the rest of the session and starts playback immediately), and an optional backlog drop action.
+  - Gated the nudge to unsaved videos only, auto-clearing for the local calendar day whenever a saved text backlog item is read, unstarred, dropped, deleted, or swept via Bankruptcy.
+  - Added the `enableVideoBacklogNudge` toggle (default on) under **Backlog Digestion & WIP Guardrails** in Settings and unit test coverage in `src/lib/utils/backlog-nudges.test.ts`.
+
 ## [1.5.1] - 2026-11-20
 
 ### Fixed
+
 - **Non-English Cross-Post Filtering (`src/lib/utils/language-filter.ts`, `src/lib/services/sync-engine.ts`):**
   - Added `isNonEnglishTitle` to detect titles predominantly written in non-Latin scripts (Cyrillic, CJK, Kana, Hangul, Arabic, Hebrew, etc.) while preserving English titles with isolated foreign terms, accented Latin characters, or math symbols.
   - Wired `syncFeed` to skip ingesting non-English cross-posts (such as Russian-language talks on `tonsky.me`) and added `purgeNonEnglishItemsFromDb` to the startup hygiene sweep to remove existing unstarred, non-work non-English items.
@@ -23,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.5.0] - 2026-11-16
 
 ### Added
+
 - **Optional AI Semantic Story Grouping (`src/lib/utils/ai-clustering.ts`, `src/lib/services/ai-clustering.ts`, `src/lib/services/sync-engine.ts`):**
   - Added an opt-in, OpenAI-compatible AI clustering pass after feed syncs (`SYNAPSE_AI_BASE_URL`, `SYNAPSE_AI_API_KEY`, `SYNAPSE_AI_MODEL` defaulting to `gemini-3.5-flash-lite` when an API key is provided, plus `SYNAPSE_AI_ENABLED` override).
   - Persists validated `cluster_id` values on `feed_items` in SQLite (`src/lib/db/schema.ts`, `src/lib/db/index.ts`) and exposes `clusterId` via `GET /api/items`.
@@ -30,50 +43,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added unit tests (`src/lib/services/ai-clustering.test.ts`) and a multi-loop evaluation script (`scripts/eval-ai-clustering.ts`).
 
 ### Changed
+
 - **Hybrid Story Clustering Fallback (`src/lib/utils/clustering.ts`):**
   - Updated `clusterRelatedArticles` to group articles sharing a server-persisted `clusterId` first, while seamlessly falling back to deterministic keyword/CVE clustering when AI grouping is unconfigured, disabled, offline, or rate-limited.
 
 ## [1.4.11] - 2026-11-15
 
 ### Fixed
+
 - **YouTube Shorts Purge & Unread Re-Ingestion Loop (`src/lib/services/shorts-purge.ts`, `src/lib/services/sync-engine.ts`, `src/app/api/items/route.ts`):**
-  - Scoped `purgeYouTubeShortsFromDb` and the `GET /api/items` Shorts exclusion strictly to YouTube URLs (`youtube.com`, `youtu.be`), removing the broad `video_id IS NOT NULL` + `#short` HTML/snippet scan that was deleting non-YouTube newsletter articles with embedded YouTube videos (e.g. Benn Stancil's *"How to lose your mind"*) and causing `syncFeed` to re-ingest them as unread every hour.
+  - Scoped `purgeYouTubeShortsFromDb` and the `GET /api/items` Shorts exclusion strictly to YouTube URLs (`youtube.com`, `youtu.be`), removing the broad `video_id IS NOT NULL` + `#short` HTML/snippet scan that was deleting non-YouTube newsletter articles with embedded YouTube videos (e.g. Benn Stancil's _"How to lose your mind"_) and causing `syncFeed` to re-ingest them as unread every hour.
   - Added regression unit tests in `src/lib/services/sync-engine.test.ts`.
 
 ## [1.4.10] - 2026-11-15
 
 ### Fixed
+
 - **Corrupted CSV Table False-Positive Prevention & Repair (`src/lib/utils/clean-article.ts`):**
   - Tightened `convertCsvToMarkdownTable` so it never converts bullet lists, headings, Markdown links (`[...]`), or single-comma prose/date lines (`September 10, 2026`, `2,000`) into Markdown tables.
-  - Added `repairCorruptedMarkdownTables` and HTML `<table>` stripping to automatically un-table previously corrupted bullet lists and strip The Register `READ MORE` related-story blocks (e.g., *"United Airlines wants you to check in, not your chatbot"*).
+  - Added `repairCorruptedMarkdownTables` and HTML `<table>` stripping to automatically un-table previously corrupted bullet lists and strip The Register `READ MORE` related-story blocks (e.g., _"United Airlines wants you to check in, not your chatbot"_).
 - **Persistent Star/Unstar State & One-Time Seed Gating (`src/lib/db/reconcile.ts`, `src/components/UndoToast.tsx`, `src/app/page.tsx`, `src/app/api/items/route.ts`, `src/app/api/reading-list/route.ts`):**
   - Gated one-time seed star restoration in `reconcileUserData` behind persistent setting `reconcile_starred_seed_v1 = 'done'` so container restarts never re-star items the user intentionally unstarred.
-  - Removed *"The CISO's Craft: Watchmaker or Gardener?"* from `knownStarredTitles` and explicitly ensured it is unstarred and removed across `feed_items` and `reading_list`.
+  - Removed _"The CISO's Craft: Watchmaker or Gardener?"_ from `knownStarredTitles` and explicitly ensured it is unstarred and removed across `feed_items` and `reading_list`.
   - Stabilized the 5-second `UndoToast` countdown timer using `useRef` so parent state updates do not reset or cancel the timer, and switched `commitToggleStar`, `handleDropBacklogCandidate`, `handleDeclareBankruptcy`, and `handleDeleteItem` to commit mutations immediately to the API while using `onUndo` to restore if clicked.
   - Synchronized `PATCH /api/items`, `PATCH /api/reading-list`, and `DELETE /api/reading-list` across both `feed_items` and `reading_list` by ID, URL, and title.
 - **Complete Saved & Research Item Content Healing (`src/lib/services/sync-engine.ts`):**
-  - Enhanced `rehydrateAndCleanTargetedSources` to repair the 10 `feedly.newsletter.local` `reading_list` items that had swapped `title` and `source_context`, synthesize clean HTML from Markdown for items with empty Elementor layout wrappers, and populate full structured HTML and Markdown for all remaining unhydrated saved/research items (including *"The Luxury of Children"*) so 100% of saved items have complete content.
+  - Enhanced `rehydrateAndCleanTargetedSources` to repair the 10 `feedly.newsletter.local` `reading_list` items that had swapped `title` and `source_context`, synthesize clean HTML from Markdown for items with empty Elementor layout wrappers, and populate full structured HTML and Markdown for all remaining unhydrated saved/research items (including _"The Luxury of Children"_) so 100% of saved items have complete content.
 - **Foreign Affairs Promo & Topic Bar Stripping (`src/lib/utils/clean-article.ts`):**
   - Stripped Foreign Affairs `Topics & Regions:` blocks, `More by [Author]` links, trailing recommendation card blocks after `</article>`, and multi-card promo clusters in Markdown.
 
 ## [1.4.9] - 2026-11-13
 
 ### Security
+
 - **XSS Sanitization (`src/lib/utils/clean-article.ts`):** Added `isomorphic-dompurify` allowlist sanitization to `cleanArticleHtml` before rendering in `ReaderView`.
 - **SSRF Redirect & DNS Rebinding Guards (`src/lib/utils/ssrf.ts`, `src/lib/services/obsidian-sync.ts`):** Added `safeFetch` with manual redirect validation (5-hop cap) and `dns.lookup` private-IP rejection, and capped remote image downloads at 15 MB.
 - **Middleware Loopback & FTS5 Hardening (`src/middleware.ts`, `src/app/api/items/route.ts`):** Gated `isLocalLoopback` on `AUTH_MODE=none` or `TRUST_LOCALHOST=true`, and quoted FTS5 search terms so operators are treated literally.
 
 ### Fixed
+
 - **Server Crash Loop from Bundled `jsdom` Worker (`next.config.ts`):** Externalized `isomorphic-dompurify` and `jsdom` via `serverExternalPackages` so Next.js does not bundle `jsdom`'s sync-XHR worker `setTimeout(() => process.exit(0), 5000)` into the main server chunk.
 - **Docker Healthcheck Latency (`src/app/api/health/route.ts`):** Deferred `reconcileFeedbackWithObsidian()` via `setImmediate` and cached `hygiene` full-table `LIKE` scans and `verifyDataInvariants()` for 5 minutes.
 - **Docker Build Registry & Native Bindings (`Dockerfile`, `Dockerfile.test`):** Dropped `--prefer-offline` from `npm install` so fresh registry metadata is fetched while keeping Node 22's bundled `npm` for `better-sqlite3` native compilation and suppressing `npm` update notices.
 
 ### Changed
+
 - **Dependencies (`bun.lock`):** Updated 15 semver-compatible packages (`next` `15.5.29`, `react`/`react-dom` `19.3.1`, `marked` `18.2.0`, `fast-xml-parser` `5.12.1`, `turndown` `7.2.5`, `@radix-ui/*`, `autoprefixer`, `postcss`, `prettier`).
 
 ## [1.4.8] - 2026-11-12
 
 ### Fixed
+
 - **Content Cleaning & Publisher Front Matter Removal (`src/lib/utils/clean-article.ts`):**
   - Stripped Foreign Affairs issue dates (e.g. `November/December 2024`), publication timestamps, unicode author bylines, audio toolbars (`Audio: Listen to this article`), action bars (`Share | Save | Print | Download`), and author affiliation bio footers.
   - Generalized "READ MORE" related story section cleaners across both Markdown and HTML to catch bold headers (`**READ MORE:**`), bulleted story links, and container classes across The Register and other syndicators.
@@ -88,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.4.7] - 2026-11-12
 
 ### Fixed
+
 - **Reconciliation & Maintenance Sweep SQL Exception Fixes (`src/lib/db/index.ts`, `src/lib/db/reconcile.ts`, `src/lib/services/sync-engine.ts`):**
   - Corrected `reading_list` cleanup queries across `db/index.ts` and `sync-engine.ts` from `WHERE item_id = 'welcome-guide'` to `WHERE id = 'welcome-guide'`, resolving unhandled `SqliteError: no such column: item_id` that prematurely aborted startup sweeps.
   - Wrapped `feedUrlFixes` updates in `reconcile.ts` with target-existence checks and item re-linking to prevent `SQLITE_CONSTRAINT_UNIQUE` collisions from halting feed reconciliation.
@@ -96,6 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.4.6] - 2026-11-12
 
 ### Fixed
+
 - **Unreachable Feed Auto-Healing & Muting (`src/lib/services/sync-engine.ts`, `src/lib/db/reconcile.ts`):**
   - Auto-healed permanently unreachable Cloudflare-blocked feed (`MDSec` / `https://www.mdsec.co.uk/feed/`) during maintenance sweeps by setting `is_muted = 1`, resetting `error_count = 0`, and clearing `last_error = NULL`.
   - Prevents worker thread connection timeouts (15s–20s) and error escalation during scheduled background sync cycles and manual feed checks while preserving all historical stored articles.
@@ -103,12 +125,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.4.5] - 2026-11-11
 
 ### Added
+
 - **Centralized Script Authentication & HTTP Client (`scripts/client.ts`):**
   - Created shared CLI client utility consolidating `resolveBaseUrl()`, `resolveAllowedEmail()`, and authenticated `authenticatedFetch()` across all operational scripts (`verify-deploy.ts`, `db-check.ts`, `db-backup.ts`, `rehydrate.ts`).
 - **Silent Feed Degradation Indicators (`src/components/FeedSidebar.tsx`):**
   - Added visual amber warning indicator dots next to feeds in `FeedSidebar.tsx` when `errorCount >= 5`, surfacing degraded feeds with tooltip diagnostics directly in the daily triage reading view.
 
 ### Changed
+
 - **Adaptive Exponential Sync Backoff (`src/lib/services/sync-engine.ts`):**
   - Enhanced background sync scheduling eligibility: feeds with `>= 5` errors back off to 6-hour polling; feeds with `>= 25` errors throttle to 24-hour daily polling.
   - Prevents persistent connection timeouts and worker thread stalls during scheduled sync cycles while preserving manual on-demand force-syncs.
@@ -118,6 +142,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.4.4] - 2026-11-11
 
 ### Fixed
+
 - **MDSec Feed Cloudflare Protection & Stalled Sync Fix (`src/lib/services/feed-fetcher.ts`):**
   - Added `mdsec.co.uk` to `isCloudflareLikely`, ensuring feed requests send real browser User-Agent and `Accept-Language` headers rather than getting challenged or stalled into 15s timeouts by Cloudflare bot protection.
 - **Universal Author Headshot & Avatar Stripping (`src/lib/utils/clean-article.ts`, `src/lib/utils/clean-article.test.ts`):**
@@ -135,6 +160,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.4.3] - 2026-11-09
 
 ### Fixed
+
 - **The Register Author Headshots & Bylines Sanitization (`src/lib/utils/clean-article.ts`, `src/lib/utils/clean-article.test.ts`):**
   - Enhanced `cleanArticleMarkdown` and `cleanArticleHtml` to strip The Register author headshots (360x360 square avatars and `Reg ... editor/writer/reporter` alt text) along with inline author names, byline links, and titles (Bug 09/11/2026).
   - Preserved adjacent paragraph text so valid body paragraphs are never clipped when an author avatar precedes the article lead.
@@ -148,6 +174,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.4.2] - 2026-11-07
 
 ### Fixed
+
 - **Stats & Analytics Light Mode Editorial Sanctuary Compatibility (`src/components/StatsView.tsx`):**
   - Resolved missing light mode styling across StatsView by introducing dual-theme Tailwind classes across all modules.
   - Adapted active reading dwell metrics cards, queue clearance progress modules, 7-day velocity bar charts, topic distribution bars, and Stats for Nerds SQLite storage/telemetry tables to render with high contrast and legible typography across both warm paper (`bg-slate-50/50`, `bg-white`, `border-slate-200`, `text-slate-900`) and obsidian ink (`dark:bg-slate-900`, `dark:bg-slate-950`, `dark:border-slate-800`, `dark:text-white`).
@@ -159,6 +186,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.4.1] - 2026-11-07
 
 ### Added
+
 - **Offline Research Notes & Tags Synchronization (`src/lib/services/offline-cache.ts`, `src/components/ReaderView.tsx`):**
   - Expanded `CachedArticle` and `OfflineMutation` to support `update_notes` and `update_tags` actions.
   - Added optimistic local caching in IndexedDB for draft research notes and tags so switching articles or navigating views while completely offline (e.g. in flight) retains notes immediately.
@@ -169,15 +197,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added 5 automated unit tests covering article caching, preserving draft user notes against stale remote overwrites, queue-aware filtering, optimistic mutation queueing, and `PATCH /api/items` synchronization replay.
 
 ### Fixed
+
 - **Offline Mutation Flushing 404 Endpoint Repair (`src/lib/services/offline-cache.ts`):**
   - Repaired `flushOfflineMutations` which previously attempted to call non-existent endpoints (`/api/items/${id}/read`, `/api/items/${id}/star`, `/api/items/${id}/work`), causing replay failures.
   - Unified all offline mutations (`toggle_read`, `toggle_star`, `toggle_work`, `update_notes`, `update_tags`) onto `PATCH /api/items`, which atomically updates both `feed_items` and `reading_list` in SQLite.
 - **Reading List Star Toggle Offline Fallback (`src/app/page.tsx`):**
-  - Added offline check and error fallback to `commitToggleStar` for items in the Reading List / Deep Research queue, enqueuing a mutation if network connectivity is absent. 
+  - Added offline check and error fallback to `commitToggleStar` for items in the Reading List / Deep Research queue, enqueuing a mutation if network connectivity is absent.
 
 ## [1.4.0] - 2026-11-07
 
 ### Added
+
 - **Unified Reading Queue & Expandable Sub-Queues (`src/components/FeedSidebar.tsx`, `src/components/ItemList.tsx`, `src/app/page.tsx`):**
   - Consolidated text backlogs into a single, expandable **Reading Queue** (`total/totalCap`) in the sidebar and mobile `Queue` tab (strictly excluding videos, which remain in **Watch Later**).
   - Added expandable sidebar sub-views and compact in-list segmented filtering for **All**, **Deep Research** (`reading_list`, sorted by date saved), and **Starred Articles** (`starred`, sorted by published date), plus a collapsible `+ URL` quick-save button.
@@ -192,6 +222,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.13] - 2026-11-06
 
 ### Fixed
+
 - **The Register Front Matter & Tail Cleanup (Feedback 03/11/2026):**
   - Stripped author bylines with redundant markdown links, forum comment counters, publication timestamps (`Published Day DD Mon YYYY // HH:MM UTC`), Google preference promos, and leading `### READ MORE` related story lists across `cleanArticleMarkdown` and `cleanArticleHtml` in `clean-article.ts`.
   - Stripped trailing tag lists, comment links, and related story card embeds.
@@ -206,6 +237,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.12] - 2026-11-01
 
 ### Fixed
+
 - **Empty Feeds Auto-Recovery & Feed URL Modernization:**
   - Added automatic historical backfill in `reconcileUserData()` to copy archive articles from seed database for feeds that currently have 0 items.
   - Healed 8 legacy/broken/redirected feed URLs (Graham Cluley, Schneier on Security, Slack Engineering, James Clear, Mark Manson, Wait But Why, Sketchplanations, Dan Wang) and trimmed title whitespace.
@@ -215,17 +247,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.11] - 2026-11-01
 
 ### Added
+
 - **Local CI Pipeline Verifier (`scripts/verify-ci.ts`, `bun run test:ci`):**
   - Added a unified pre-push CI test runner that replicates remote GitHub Actions checks locally: asserts frozen lockfile parity (`bun install --frozen-lockfile`), static type correctness (`bun x tsc --noEmit`), and full unit test execution (`bun test`).
   - Integrated `scripts/verify-ci.ts` into `synapse-tester` container profile in `docker-compose.yml`, mounting `package.json`, `bun.lock`, and `tsconfig.json` read-only to catch lockfile drift before pushing.
 
 ### Fixed
+
 - **CI Dependency & Lockfile Drift Repair (`bun.lock`):**
   - Synchronized `bun.lock` following removal of redundant `@types/marked`, resolving `bun install --frozen-lockfile` failures on remote CI workflows.
 
 ## [1.3.10] - 2026-11-01
 
 ### Removed & Refactored
+
 - **Purged Obsolete Admin Endpoints & Reset Scripts:**
   - Removed dangerous legacy reset route `POST /api/admin/reset-stats` and accompanying `scripts/db-reset-v1.ts` (along with `npm run db:reset-v1`) to safeguard user reading sessions and floor invariants against accidental truncation.
   - Removed obsolete one-time migration endpoints `POST /api/admin/import-reading-list` and `POST /api/admin/recalibrate-stats`.
@@ -236,6 +271,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.9] - 2026-11-01
 
 ### Fixed & Hardened
+
 - **Reading List Context & Title Mapping Realignment (`src/components/ReaderView.tsx`, `src/app/api/reading-list/route.ts`):**
   - Corrected parameter mapping when queuing links from `ReaderView.tsx`: passed the link anchor text as `title` and parent newsletter title (`item.title`) as `sourceContext` so research/work item feeds render accurately.
   - Added existing-record repair in `POST /api/reading-list`: when saving a link that already exists in the database but contains contaminated parent content or titles, the endpoint automatically re-extracts readable content from the target URL and resets the title and context.
@@ -244,6 +280,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.8] - 2026-11-01
 
 ### Fixed & Hardened
+
 - **Hyperlink Reading List & Work Backlog Isolation (`src/app/api/reading-list/route.ts`, `src/lib/services/sync-engine.ts`):**
   - Isolated saved hyperlinks from parent article content and title by enforcing strict URL parity checks (`cleanUrl(parent.url) === cleanedUrl`) across `GET` and `POST` handlers in `/api/reading-list`.
   - Hyperlinks saved from within articles or newsletters (via `ReaderLinkMenu`) now fetch and extract their own target page title and readability content independently instead of inheriting the parent newsletter's title and entire article HTML.
@@ -254,6 +291,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.7] - 2026-11-01
 
 ### Fixed & Hardened
+
 - **Unified & Hardened User-Data Floor Invariants (`src/lib/db/reconcile.ts`, `src/lib/services/backup-service.ts`):**
   - Unified data floor invariant checking under a single source of truth (`checkDatabaseInvariants`), eliminating duplicate and diverging query logic between `reconcile.ts` and `backup-service.ts`.
   - Calibrated the default work items floor to `work >= 1` (reflecting active backlog items) and introduced dynamic environment variable overrides (`DATA_FLOOR_WORK`, `DATA_FLOOR_FEEDS`, `DATA_FLOOR_SESSIONS`, `DATA_FLOOR_STARRED`) with non-negative finite integer fallback parsing.
@@ -262,12 +300,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.6] - 2026-11-01
 
 ### Added
+
 - **Automated Release & Daily-Anchor Backups (`src/lib/services/backup-service.ts`, `src/app/api/health/route.ts`):** Automatically creates an atomic `VACUUM INTO` snapshot whenever `APP_VERSION` increments, throttles post-sync snapshots to once every 6 hours, refuses to prune historical backups if user-data floors or file sizes drop, and always retains a `>=24h` daily anchor snapshot.
 - **User-Data Floor Invariant Gates (`src/lib/db/reconcile.ts`, `scripts/verify-deploy.ts`):** Enforces floor invariants (`feeds >= 100`, `reading_sessions >= 3000`, `starred >= 150`, `work >= 5`) in `/api/health` and `bun run verify:deploy`.
 
 ## [1.3.5] - 2026-11-01
 
 ### Fixed
+
 - **Idle-Tab Outlier Clamping & Full Sub-Chart Telemetry (`src/lib/db/reconcile.ts`, `src/app/api/stats/route.ts`):**
   - Clamped 41 runaway idle-tab sessions (`>1800s`) in `reading_sessions` to realistic word-count reading durations (max 30m per session), restoring authentic reading duration (~35.8h / ~299k words) instead of inflated multi-day idle tabs.
   - Joined `reading_sessions` to `feeds` across Category Breakdown, Written vs. Video Split, and Most-Read Feeds Leaderboard in `/api/stats`, populating all sub-charts with historical engaged reading counts and dwell time.
@@ -276,6 +316,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.4] - 2026-11-01
 
 ### Fixed
+
 - **Reading Analytics & Telemetry Engine Restoration (`src/app/api/stats/route.ts`):**
   - Grounded authentic reading stats (`totalWordsRead`, `estimatedMinutesRead`, `engagedArticles`, `loggedSeconds`) directly in `reading_sessions` where all 3,234 user sessions are preserved, restoring 334+ hours of logged deep reading, 430 distinct articles, and 299,000+ words read.
   - Resolved Unix Epoch Seconds (`1791120684`) vs Milliseconds timestamp mismatch in `stats/route.ts` using `toEpochMs()`, restoring 7-day daily velocity charts and consecutive reading streak calculations.
@@ -284,6 +325,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.3] - 2026-11-01
 
 ### Fixed & Hardened
+
 - **Data Protection & Reconciliation Layer (`src/lib/db/reconcile.ts`, `src/lib/db/index.ts`):**
   - Permanently removed dangerous pre-boot backup overwrites that risked unlinking and replacing the active SQLite database on startup.
   - Implemented an idempotent data reconciliation engine on boot: ensures all reading list items tagged `read-later` or `feedly-import` maintain `is_starred = 1`, restores user-flagged Tesco Work Digest items across `feed_items` and `reading_list`, restores missing historical starred articles from host seed/backups, and syncs exported literature notes from the mounted Obsidian vault.
@@ -293,6 +335,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.2] - 2026-11-01
 
 ### Fixed
+
 - **Resolved Unread Queue Inundation & Epoch Millisecond Mismatch:**
   - Fixed timestamp unit mismatch in `src/app/api/admin/reset-stats/route.ts` where second-based calculation (`Date.now()/1000 - 48*3600`) was compared against millisecond database timestamps (`published_at`, `created_at`), causing the SQL `CASE` check to evaluate as true for all historical articles and marking every article as unread.
   - Added automatic startup data reconciliation in `src/lib/db/index.ts` to restore `is_read = 1` for all articles with interaction records in `reading_sessions` (`read`, `skim`, `flick`), and safely archive unstarred/non-work historical items older than 48 hours as read.
@@ -300,11 +343,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.1] - 2026-10-31
 
 ### Added
+
 - **Save to Work Backlog Action on Floating Link Menu (`ReaderLinkMenu.tsx`):**
   - Added "Save to Work Backlog" button with `Briefcase` icon to the floating link popover menu in `ReaderLinkMenu.tsx`.
   - Wired link menu action in `ReaderView.tsx` to `handleSaveLinkToReadingList(url, text, true)` and updated `POST /api/reading-list` to support `isWork: true` on both new and existing items so links clicked in newsletters (e.g. DEW) immediately route into the work digest backlog.
 
 ### Fixed
+
 - **Inline Video Embed Stabilization & Overlay Elimination (`ReaderView.tsx`, `clean-article.ts`, `globals.css`):**
   - Resolved floating/hovering video overlay issue on scroll in Ars Technica and publisher articles by unwrapping `ars-video-container` and neutralizing escaped `class="absolute"` / `fixed` styling on YouTube iframes in `clean-article.ts`.
   - Styled `.reader-content iframe` in `globals.css` with a stable `width: 100% !important; aspect-ratio: 16 / 9; max-width: 100% !important;` so inline videos always retain responsive dimensions and never collapse or detach.
@@ -319,6 +364,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Enforced a strict 3-year publication date guard in `syncFeed` to prevent ancient archived syndication items from ever flooding the unread feed.
 
 ### Added
+
 - **Hardware-Bound WebAuthn Passkeys & RFC 9449 DPoP Token Defense:**
   - Implemented RFC 9449 DPoP (Demonstrating Proof-of-Possession at the Application Layer) verification engine in `src/lib/security/dpop.ts` and integrated into `src/middleware.ts`, preventing exfiltrated `SYNAPSE_API_KEY` bearer tokens from being replayed from untrusted hosts.
   - Added native DPoP client proof signing to the bundled Synapse Model Context Protocol server (`scripts/mcp-server.ts`) via `--dpop` CLI flag and `SYNAPSE_DPOP=true`.
@@ -329,6 +375,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.3] - 2026-10-29
 
 ### Fixed
+
 - **Resolved Cross-Origin Image Suppression & Broken Asset Ergonomics:**
   - Enforced `referrerpolicy="no-referrer"` across all article `<img>` elements in `cleanArticleHtml` to bypass CDN hotlink and referer blocks on third-party publishers (WordPress, Substack, Medium).
   - Remapped Cloudflare-blocked Marginal Revolution image mirrors of Adam Nash's Census wealth chart (`us-household-median-net-worth-by-age-2024-3.webp` ➔ `.jpg`) to the unblocked original source across both HTML and Markdown cleaners.
@@ -338,15 +385,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.2] - 2026-10-28
 
 ### Changed
+
 - **Extended Evaluation Window to 90 Days & Enforced Strict Volume Floors:**
   - Extended the audit lookback window from 30 days to 90 days (3 months) to accurately assess sustained publication and engagement patterns.
-  - Implemented a strict volume floor: feeds publishing fewer than 15 articles in 90 days ($< 1.25$ articles/week) are **strictly exempt** from Loud Exhaustion and Skim & Flick flags, completely safeguarding high-value, low-frequency specialist blogs and essayists (*Wait But Why*, *Dan Wang*, *SpecterOps*, *The DFIR Report*, *37signals*).
-  - Raised the Loud Exhaustion threshold to require $\ge 25$ articles in 90 days with $\le 7\%$ engaged read rate and 0 starred items, cutting false positives down from 96 to 13 focused, high-volume/low-engagement culprits (*The Hacker News*, *Dark Reading*, *Malwarebytes*, *Recorded Future*).
+  - Implemented a strict volume floor: feeds publishing fewer than 15 articles in 90 days ($< 1.25$ articles/week) are **strictly exempt** from Loud Exhaustion and Skim & Flick flags, completely safeguarding high-value, low-frequency specialist blogs and essayists (_Wait But Why_, _Dan Wang_, _SpecterOps_, _The DFIR Report_, _37signals_).
+  - Raised the Loud Exhaustion threshold to require $\ge 25$ articles in 90 days with $\le 7\%$ engaged read rate and 0 starred items, cutting false positives down from 96 to 13 focused, high-volume/low-engagement culprits (_The Hacker News_, _Dark Reading_, _Malwarebytes_, _Recorded Future_).
   - Restricted Dormant / Failing classification to feeds with $\ge 10$ consecutive network/fetch errors, exempting healthy quiet publications that post infrequently.
 
 ## [1.2.1] - 2026-10-28
 
 ### Fixed
+
 - **Feed Audit SQLite Timestamp Type Binding Fix (`/api/feeds/audit`):**
   - Resolved `SQLite3 can only bind numbers, strings, bigints, buffers, and null` error when querying 30-day article velocity in `src/lib/services/feed-audit.ts` by passing integer seconds timestamp (`Math.floor(Date.now() / 1000) - 30 * 86400`) instead of raw JavaScript `Date` object.
 - **Calibrated Fatigue & Noise Heuristics (`feed-noise.ts`):**
@@ -357,6 +406,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.0] - 2026-10-28
 
 ### Added
+
 - **Feed Signal vs. Noise Audit & Pruning Recommendations Engine:**
   - Added deterministic heuristic evaluator `evaluateFeedNoise` (`src/lib/utils/feed-noise.ts`) and background audit service `getFeedAuditRecommendations` (`src/lib/services/feed-audit.ts`) to identify loud, low-signal, or duplicated feeds causing triage fatigue.
   - Classified candidates into four diagnostic categories:
@@ -374,11 +424,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.5] - 2026-10-28
 
 ### Fixed
+
 - **WordPress Kadence Inline CSS & Empty-Alt Image Preservation (Feedback `769dcf80`):**
   - Stripped unwrapped WordPress Kadence inline CSS rules (`.kt-inside-inner-col{...}`, `.kadence-column...{...}`, `@media all and (...){...}`) across `cleanArticleMarkdown`, `cleanArticleHtml`, and `extractSnippet` in `clean-article.ts` and `feed-fetcher.ts`, plus Malwarebytes Scam Guard trailing promotional blocks.
   - Added negative lookbehind `(?<!!)` to empty-link removal in `cleanArticleMarkdown` so Markdown images with empty alt text (`![](https://...)`) are preserved instead of being stripped down to bare `!` characters across 148 articles.
 - **YouTube Iframe `referrerpolicy` Attribute Injection & Malformed Tag Repair (Feedback `712cfe23`):**
-  - Fixed `<iframe` `referrerpolicy` injection in `cleanArticleHtml` (`clean-article.ts`) so `referrerpolicy="strict-origin-when-cross-origin"` is inserted *inside* the opening `<iframe ...>` tag before `>` instead of after `>`.
+  - Fixed `<iframe` `referrerpolicy` injection in `cleanArticleHtml` (`clean-article.ts`) so `referrerpolicy="strict-origin-when-cross-origin"` is inserted _inside_ the opening `<iframe ...>` tag before `>` instead of after `>`.
   - Added automatic repair for malformed unclosed parent tags preceding `<iframe` (e.g., Ars Technica `<div class="relative"<iframe`) and healed previously stored `> referrerpolicy="strict-origin-when-cross-origin"` text leaks.
   - Deduped inline YouTube `<iframe>` embeds in `ReaderView.tsx` when the same `effectiveVideoId` is already rendered in the top hero video player.
 - **Lowy Institute / The Interpreter Sanity.io SVG Wordmark & Title Deduplication (Feedback `ff5206e1`):**
@@ -393,11 +444,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.4] - 2026-10-26
 
 ### Fixed
+
 - **Catastrophic Regex Backtracking (ReDoS) Resolution:** Fixed nested quantifier pattern in Lowy Institute byline regex in `clean-article.ts` that caused the Node.js event loop to freeze at 100% CPU during background feed ingestion, failing health checks and causing mobile timeouts.
 
 ## [1.1.3] - 2026-10-26
 
 ### Fixed
+
 - **Curated Queues Story Grouping Exemption:** Completely exempted curated reading queues (`isSavedView`: Research Inbox `reading_list`, Read Later `starred`, Watch Later `watch_later`, and Work `work`) from story clustering in `ItemList.tsx` and `page.tsx`. Hand-curated items remain individually visible without being hidden under primary article clusters.
 - **Story Grouping Clustering Calibration:** Hardened `clustering.ts` to eliminate false-positive groupings:
   - Disallowed clustering items originating from the same feed (`itemA.feedId === itemB.feedId`).
@@ -412,12 +465,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.2] - 2026-10-24
 
 ### Fixed
+
 - **Touch Navigation & Quick "Save to Research" Interruption:** Added `touchmove` drag detection with an 8px movement threshold to cancel long-press timers immediately during touch scrolling, increased deliberate long-press delay to 750ms, ignored clicks/touches on `<img>` elements, auto-dismissed the link menu on container scrolling, and added a full-screen tap-outside backdrop overlay to `ReaderLinkMenu.tsx`.
 - **YouTube Embed Player Error 153:** Resolved cross-origin iframe rejection by upgrading global document referrer policy from `no-referrer` to `strict-origin-when-cross-origin` in `layout.tsx`, explicitly specifying `referrerPolicy="strict-origin-when-cross-origin"` on YouTube embed iframes in `ReaderView.tsx`, and enforcing the policy on sanitized article HTML in `clean-article.ts`.
 
 ## [1.1.1] - 2026-10-24
 
 ### Fixed
+
 - **Foreign Affairs Stub Detection & Escalation:** Added magazine issue promo teasers (`"new issue out"`, `"more by "`, and short articles dominated by author credentials) to `isStubOrBlocked` in `readability-extractor.ts`, triggering fallback cascades (Jina Reader and Wayback Machine) so full article body text is extracted.
 - **Obsidian Feedback Sync Reversion Guard:** Fixed bidirectional status sync in `src/app/api/feedback/route.ts` so `PATCH` updates both SQLite and the mounted Obsidian `Feedback-Log.md`, and `GET` never reverts `implemented` items back to `open`.
 - **Commit Hash Link Accuracy:** Pointed the `GIT_COMMIT` fallback in `src/lib/version.ts` to the v1.1.0 release commit (`6777148`).
@@ -425,10 +480,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.0] - 2026-10-24
 
 ### Added
+
 - **Interactive Git Commit & Project Links:** Linked the commit badge in `GuideModal.tsx` and `FeedSidebar.tsx` directly to the corresponding GitHub commit page, and added a direct link to the GitHub project repository in the Guide Modal footer.
 - **Enterprise Cloudflare Zero Trust Documentation:** Added comprehensive deployment architecture, dual-layer validation mechanics, mobile PWA cookie preservation (`crossOrigin="use-credentials"`), AI Service Token usage, and troubleshooting matrix in `deploy/cloudflare/CLOUDFLARE_ZERO_TRUST.md` and `API.md`.
 
 ### Fixed
+
 - **In-Body Article Figures & Charts Visibility:** Scoped `.reader-content.hide-hero-images` in `globals.css` strictly to direct-child lead elements (`> img:first-child`, `> figure:first-child`, `> div:first-child > figure`) and hero classes, preventing indiscriminate suppression of Substack and CMS embedded `<figure>` and `<picture>` charts.
 - **Header Image Preference Default:** Adjusted `DEFAULT_A11Y_SETTINGS.hideHeaderImages` default to `false` in `accessibility.ts` so article figures and diagrams render by default without accidental hiding.
 - **Cross-Origin Referrer Protection:** Injected `<meta name="referrer" content="no-referrer">` into the document `<head>` in `layout.tsx`, preventing third-party CDNs and media hosts from blocking embedded images based on custom domain referrers.
@@ -436,6 +493,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.1] - 2026-10-23
 
 ### Fixed
+
 - **Open Source Licensing Parity:** Removed outdated "All rights reserved" notice from the sidebar footer in `FeedSidebar.tsx` to align with the open-source MIT License; linked copyright text to project repository and added direct link to `LICENSE`.
 - **Feedback Privacy Transparency:** Added explicit "100% Local & Private" isolation assurance indicator to the History view in `FeedbackModal.tsx`, confirming feedback stays strictly on local SQLite and Obsidian storage with zero remote telemetry.
 

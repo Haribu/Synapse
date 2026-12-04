@@ -509,24 +509,36 @@ export function SettingsView({
 
           {/* Backlog Digestion & WIP Guardrails */}
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="space-y-3">
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Backlog Digestion &amp; WIP Guardrails
                 </label>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Prevent the Collector&apos;s Fallacy with One-In-One-Out caps, daily vault spotlights, and 14-day half-life decay
+                  Prevent the Collector&apos;s Fallacy with One-In-One-Out caps, daily vault
+                  spotlights, pre-play YouTube nudges, and 14-day half-life decay
                 </p>
               </div>
-              <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={settings.enableTriageSpotlight ?? true}
-                  onChange={(e) => updateA11y({ enableTriageSpotlight: e.target.checked })}
-                  className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-                />
-                <span>Daily Vault Spotlight in Triage</span>
-              </label>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-6">
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={settings.enableTriageSpotlight ?? true}
+                    onChange={(e) => updateA11y({ enableTriageSpotlight: e.target.checked })}
+                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                  />
+                  <span>Daily Vault Spotlight in Triage</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={settings.enableVideoBacklogNudge ?? true}
+                    onChange={(e) => updateA11y({ enableVideoBacklogNudge: e.target.checked })}
+                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                  />
+                  <span>Pre-Play YouTube Backlog Nudge</span>
+                </label>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

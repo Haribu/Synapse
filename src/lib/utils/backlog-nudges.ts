@@ -34,6 +34,7 @@ export const DEFAULT_READ_LATER_CAP = 15;
 export const DEFAULT_RESEARCH_CAP = 10;
 export const DEFAULT_STALE_DAYS = 14;
 export const DEFAULT_SPOTLIGHT_MIN_AGE_DAYS = 3;
+export const DEFAULT_VIDEO_NUDGE_MAX_MINUTES = 5;
 
 /**
  * Normalizes a date/timestamp (Unix seconds, epoch ms, ISO string, or Date) into epoch milliseconds.
@@ -101,10 +102,7 @@ export function estimateItemReadingMinutes(
     (item.fullContentHtml ? item.fullContentHtml.replace(/<[^>]+>/g, " ") : "") ||
     item.snippet ||
     "";
-  const words = rawText
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length;
+  const words = rawText.trim().split(/\s+/).filter(Boolean).length;
   if (words === 0) return 3; // sensible default for unhydrated link
   const safeWpm = Math.max(80, wpm);
   return Math.max(1, Math.round(words / safeWpm));
@@ -203,10 +201,88 @@ export function selectDailyVaultSpotlight(
 /**
  * Filters a list of saved items down to those that have crossed the staleness threshold (e.g. >= 14 days).
  */
-export function getStaleBacklogItems<T extends Pick<BacklogCandidate, "id" | "publishedAt" | "createdAt">>(
-  items: T[],
-  staleDaysThreshold: number = DEFAULT_STALE_DAYS,
-  nowMs: number = Date.now()
-): T[] {
+export function getStaleBacklogItems<
+  T extends Pick<BacklogCandidate, "id" | "publishedAt" | "createdAt">,
+>(items: T[], staleDaysThreshold: number = DEFAULT_STALE_DAYS, nowMs: number = Date.now()): T[] {
   return items.filter((item) => isItemStale(item, staleDaysThreshold, nowMs));
+}
+
+/**
+ * Formats a Date as a local calendar date key (`YYYY-MM-DD`).
+ */
+export function getLocalDateKey(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Determines whether a backlog candidate represents a video item rather than a text read.
+ */
+export function isVideoCandidate(
+  item: Pick<BacklogCandidate, "mediaType" | "videoId" | "url">
+): boolean {
+  if (item.mediaType === "video") return true;
+  if (item.videoId) return true;
+  return Boolean(item.url && /(?:youtube\.com|youtu\.be)/i.test(item.url));
+}
+
+/**
+ * Selects the oldest short non-video backlog article (`<= maxReadingMinutes`) to pair with a
+ * pre-play YouTube nudge. Breaks ties by shortest reading time, Research Inbox priority, then id.
+ */
+export function selectShortBacklogArticleForVideoNudge(
+  candidates: BacklogCandidate[],
+  options: {
+    maxReadingMinutes?: number;
+    nowMs?: number;
+    excludeIds?: string[];
+  } = {}
+): (BacklogCandidate & { ageDays: number; readingMinutes: number }) | null {
+  if (!candidates || candidates.length === 0) return null;
+
+  const maxMinutes = Math.max(1, options.maxReadingMinutes ?? DEFAULT_VIDEO_NUDGE_MAX_MINUTES);
+  const nowMs = options.nowMs ?? Date.now();
+  const excluded = new Set(options.excludeIds || []);
+
+  const eligible = candidates
+    .filter((c) => !excluded.has(c.id) && !isVideoCandidate(c))
+    .map((c) => ({
+      ...c,
+      ageDays: getItemAgeDays(c, nowMs),
+      readingMinutes: estimateItemReadingMinutes(c),
+    }))
+    .filter((c) => c.readingMinutes <= maxMinutes)
+    .sort((a, b) => {
+      if (b.ageDays !== a.ageDays) return b.ageDays - a.ageDays;
+      if (a.readingMinutes !== b.readingMinutes) return a.readingMinutes - b.readingMinutes;
+      const aIsResearch = a.sourceQueue === "research_inbox" ? 1 : 0;
+      const bIsResearch = b.sourceQueue === "research_inbox" ? 1 : 0;
+      if (bIsResearch !== aIsResearch) return bIsResearch - aIsResearch;
+      return a.id.localeCompare(b.id);
+    });
+
+  return eligible[0] || null;
+}
+
+/**
+ * Evaluates all behavioral gates for showing the pre-play YouTube backlog nudge.
+ */
+export function shouldShowVideoBacklogNudge(params: {
+  enabled: boolean;
+  isVideoItem: boolean;
+  isSavedVideo: boolean;
+  clearedBacklogToday: boolean;
+  snoozedThisSession: boolean;
+  candidate: BacklogCandidate | null;
+}): boolean {
+  return Boolean(
+    params.enabled &&
+    params.isVideoItem &&
+    !params.isSavedVideo &&
+    !params.clearedBacklogToday &&
+    !params.snoozedThisSession &&
+    params.candidate
+  );
 }

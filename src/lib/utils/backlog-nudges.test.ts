@@ -7,6 +7,10 @@ import {
   selectTriageZeroPivotItem,
   selectDailyVaultSpotlight,
   getStaleBacklogItems,
+  getLocalDateKey,
+  isVideoCandidate,
+  selectShortBacklogArticleForVideoNudge,
+  shouldShowVideoBacklogNudge,
   BacklogCandidate,
 } from "./backlog-nudges";
 
@@ -137,5 +141,123 @@ describe("backlog-nudges utilities", () => {
     ];
     const stale = getStaleBacklogItems(list, 14, NOW_MS);
     expect(stale.map((i) => i.id)).toEqual(["2", "3"]);
+  });
+
+  test("getLocalDateKey formats single-digit month and day with zero padding", () => {
+    const localDate = new Date(2026, 2, 5, 9, 15, 0);
+    expect(getLocalDateKey(localDate)).toBe("2026-03-05");
+  });
+
+  test("isVideoCandidate detects video mediaType, videoId, and YouTube URLs", () => {
+    expect(isVideoCandidate({ mediaType: "video", url: "https://example.com/talk" })).toBe(true);
+    expect(isVideoCandidate({ videoId: "dQw4w9WgXcQ", url: "https://example.com/post" })).toBe(
+      true
+    );
+    expect(isVideoCandidate({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" })).toBe(true);
+    expect(isVideoCandidate({ url: "https://youtu.be/dQw4w9WgXcQ" })).toBe(true);
+    expect(
+      isVideoCandidate({
+        mediaType: "article",
+        url: "https://example.com/deep-dive",
+      })
+    ).toBe(false);
+  });
+
+  test("selectShortBacklogArticleForVideoNudge picks oldest short text read and excludes videos/long reads", () => {
+    const short2Min = Array.from({ length: 460 }, () => "word").join(" ");
+    const short4Min = Array.from({ length: 920 }, () => "word").join(" ");
+    const long10Min = Array.from({ length: 2300 }, () => "word").join(" ");
+
+    const items: BacklogCandidate[] = [
+      {
+        id: "old-video",
+        title: "Old Saved Video",
+        url: "https://www.youtube.com/watch?v=abc123def45",
+        mediaType: "video",
+        videoId: "abc123def45",
+        publishedAt: new Date(NOW_MS - 20 * DAY_MS).toISOString(),
+        sourceQueue: "watch_later",
+      },
+      {
+        id: "old-long",
+        title: "Old Long Essay",
+        url: "https://example.com/long",
+        fullContentMarkdown: long10Min,
+        publishedAt: new Date(NOW_MS - 15 * DAY_MS).toISOString(),
+        sourceQueue: "read_later",
+      },
+      {
+        id: "old-short-4m",
+        title: "Old Short Read 4m",
+        url: "https://example.com/short-4m",
+        fullContentMarkdown: short4Min,
+        publishedAt: new Date(NOW_MS - 10 * DAY_MS).toISOString(),
+        sourceQueue: "read_later",
+      },
+      {
+        id: "old-short-2m-research",
+        title: "Old Short Research 2m",
+        url: "https://example.com/short-2m-research",
+        fullContentMarkdown: short2Min,
+        publishedAt: new Date(NOW_MS - 10 * DAY_MS).toISOString(),
+        sourceQueue: "research_inbox",
+      },
+      {
+        id: "recent-short-2m",
+        title: "Recent Short Read",
+        url: "https://example.com/recent-short",
+        fullContentMarkdown: short2Min,
+        publishedAt: new Date(NOW_MS - 2 * DAY_MS).toISOString(),
+        sourceQueue: "read_later",
+      },
+    ];
+
+    const picked = selectShortBacklogArticleForVideoNudge(items, { nowMs: NOW_MS });
+    expect(picked?.id).toBe("old-short-2m-research");
+    expect(picked?.ageDays).toBe(10);
+    expect(picked?.readingMinutes).toBe(2);
+
+    const afterExclude = selectShortBacklogArticleForVideoNudge(items, {
+      nowMs: NOW_MS,
+      excludeIds: ["old-short-2m-research"],
+    });
+    expect(afterExclude?.id).toBe("old-short-4m");
+
+    const customMax = selectShortBacklogArticleForVideoNudge(items, {
+      nowMs: NOW_MS,
+      maxReadingMinutes: 12,
+    });
+    expect(customMax?.id).toBe("old-long");
+
+    const noShortArticles = selectShortBacklogArticleForVideoNudge(
+      items.filter((i) => i.id === "old-video" || i.id === "old-long"),
+      { nowMs: NOW_MS }
+    );
+    expect(noShortArticles).toBeNull();
+  });
+
+  test("shouldShowVideoBacklogNudge enforces all gates", () => {
+    const candidate: BacklogCandidate = {
+      id: "art-1",
+      title: "Quick Read",
+      url: "https://example.com/quick",
+    };
+
+    const base = {
+      enabled: true,
+      isVideoItem: true,
+      isSavedVideo: false,
+      clearedBacklogToday: false,
+      snoozedThisSession: false,
+      candidate,
+    };
+
+    expect(shouldShowVideoBacklogNudge(base)).toBe(true);
+    expect(shouldShowVideoBacklogNudge({ ...base, enabled: false })).toBe(false);
+    expect(shouldShowVideoBacklogNudge({ ...base, isVideoItem: false })).toBe(false);
+    expect(shouldShowVideoBacklogNudge({ ...base, isSavedVideo: true })).toBe(false);
+    expect(shouldShowVideoBacklogNudge({ ...base, clearedBacklogToday: true })).toBe(false);
+    expect(shouldShowVideoBacklogNudge({ ...base, snoozedThisSession: true })).toBe(false);
+    expect(shouldShowVideoBacklogNudge({ ...base, candidate: null })).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
-export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || "1.5.1";
-export const GIT_COMMIT = process.env.NEXT_PUBLIC_GIT_COMMIT || "20e4ef1";
-export const BUILD_DATE = process.env.NEXT_PUBLIC_BUILD_DATE || "2026-11-16";
+export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || "1.6.0";
+export const GIT_COMMIT = process.env.NEXT_PUBLIC_GIT_COMMIT || "3141850";
+export const BUILD_DATE = process.env.NEXT_PUBLIC_BUILD_DATE || "2026-12-04";
 export const COPYRIGHT_YEAR = "2026";
 export const COPYRIGHT_OWNER = "Harry McLaren";
 export const COPYRIGHT_NOTICE = `© ${COPYRIGHT_YEAR} ${COPYRIGHT_OWNER}`;
