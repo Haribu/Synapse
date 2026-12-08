@@ -1043,15 +1043,20 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
   );
 
   // 4b. Repair previously corrupted <img> tags where referrerpolicy="no-referrer" split a quoted attribute containing `>`
-  // (e.g. Ars Technica / Getty Images alt="... <> ..." becoming alt="... &lt; referrerpolicy="> ... srcset="..."&gt;)
+  // (e.g. Ars Technica / Getty Images alt="... <> ...", GitHub blog alt="... <dark mode>", or NCSC alt="... </p><p>...")
   html = html.replace(
-    /(<img\b[^>]*?\balt="[^"]*?)(?:(?:&lt;|<)\s*)?\breferrerpolicy=["']?(?:no-referrer)?["']?\s*>\s*([^<]*?"(?:\s+[a-zA-Z0-9_-]+="[^"]*")*\s*)(?:&gt;|>)/gi,
+    /(<img\b[^>]*?\balt="[^"]*?)(?:(?:&lt;|<)[^">]{0,30}\s*)?\breferrerpolicy=["']?(?:no-referrer)?["']?\s*>\s*([\s\S]{0,2000}?"(?:\s+[a-zA-Z0-9_-]+="[\s\S]{0,1500}?")*\s*)(?:&gt;|>)/gi,
     (_match, prefix: string, leaked: string) => {
       const quoteIdx = leaked.indexOf('"');
       if (quoteIdx === -1) return _match;
-      const restOfAlt = leaked.slice(0, quoteIdx);
-      const restOfAttrs = leaked.slice(quoteIdx + 1);
-      return `${prefix}${restOfAlt}"${restOfAttrs}>`;
+      const restOfAlt = leaked
+        .slice(0, quoteIdx)
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const restOfAttrs = leaked.slice(quoteIdx + 1).replace(/\s+title="[\s\S]*?"/gi, "");
+      const sep = prefix.endsWith(" ") || !restOfAlt ? "" : " ";
+      return `${prefix}${sep}${restOfAlt}"${restOfAttrs}>`;
     }
   );
 

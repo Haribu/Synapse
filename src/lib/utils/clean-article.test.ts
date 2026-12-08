@@ -901,5 +901,14 @@ _Foreign Affairs_[reported](https://www.foreignaffairs.com/1)earlier today.`;
     expect(repaired).not.toContain('referrerpolicy=">');
     expect(repaired).not.toContain('"&gt;');
     expect(repaired).toMatch(/<img\b[^>]*referrerpolicy="no-referrer"[^>]*><\/a>/i);
+
+    const ncscCorruptedHtml = `<p><img src="https://substackcdn.com/image/fetch/pumpkin.jpg" class="sizing-normal" alt="Text: Patches aren't just for pumpkins. &lt;/p referrerpolicy="><p>Image: A carved pumpkin." title="Text: Patches aren't just for pumpkins. </p><p>Image: A carved pumpkin."&gt;</p>`;
+    const repairedNcsc = cleanArticleHtml(
+      ncscCorruptedHtml,
+      "CTO at NCSC Summary: week ending November 1st"
+    );
+    expect(repairedNcsc).toContain('referrerpolicy="no-referrer"');
+    expect(repairedNcsc).not.toContain('referrerpolicy=">');
+    expect(repairedNcsc).not.toContain('"&gt;');
   });
 });
