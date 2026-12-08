@@ -919,9 +919,7 @@ export async function rehydrateAndCleanTargetedSources(options?: {
           `SELECT id, url, title, full_content_html, full_content_markdown FROM feed_items 
            WHERE full_content_html LIKE '%NEXT_HTTP_ERROR_FALLBACK%'
               OR (is_full_fetched = 1 AND media_type = 'article' AND (full_content_markdown IS NULL OR length(trim(full_content_markdown)) < 50))
-              OR (media_type = 'article' AND length(trim(full_content_markdown)) < 1200 AND (full_content_markdown LIKE '%unsubscribe from Lowy Institute%' OR full_content_markdown LIKE '%Subscribe to The Informer%'))
-              OR (title LIKE '%Owning a satellite isn%')
-              OR (title LIKE '%The Luxury of Children%')`
+              OR (media_type = 'article' AND length(trim(full_content_markdown)) < 1200 AND (full_content_markdown LIKE '%unsubscribe from Lowy Institute%' OR full_content_markdown LIKE '%Subscribe to The Informer%'))`
         )
         .all() as Array<{
         id: string;
@@ -946,7 +944,7 @@ export async function rehydrateAndCleanTargetedSources(options?: {
             sqlite
               .prepare(
                 `UPDATE feed_items 
-                 SET is_full_fetched = 1, full_content_html = ?, full_content_markdown = ?, is_read = 0 
+                 SET is_full_fetched = 1, full_content_html = ?, full_content_markdown = ? 
                  WHERE id = ?`
               )
               .run(extracted.contentHtml, extracted.contentMarkdown, bItem.id);
@@ -993,13 +991,6 @@ export async function rehydrateAndCleanTargetedSources(options?: {
           }
         } catch {}
       }
-
-      // Remark "United Airlines wants you to check in, not your chatbot" as unread after fixing its top table bug
-      sqlite
-        .prepare(
-          `UPDATE feed_items SET is_read = 0 WHERE title LIKE '%United Airlines wants you to check in%'`
-        )
-        .run();
 
       // Drop "The CISO's Craft: Watchmaker or Gardener?" from backlog as requested by user feedback
       sqlite
@@ -1388,7 +1379,7 @@ To close the gap against machine-speed threats, the report outlines four operati
     sql`${feedItems.author} LIKE '%www.%'`,
     sql`${feedItems.author} LIKE '%- Articles%'`,
     sql`${feedItems.snippet} LIKE '%{padding%' OR ${feedItems.snippet} LIKE '%@media%'`,
-    sql`${feedItems.fullContentHtml} LIKE '%> referrerpolicy=%' OR ${feedItems.fullContentHtml} LIKE '%<div class="relative"<iframe%'`,
+    sql`${feedItems.fullContentHtml} LIKE '%> referrerpolicy=%' OR ${feedItems.fullContentHtml} LIKE '%referrerpolicy=">%' OR ${feedItems.fullContentHtml} LIKE '%<div class="relative"<iframe%'`,
     sql`${feedItems.fullContentHtml} LIKE '%us-household-median-net-worth-by-age-2024-3%'`,
     sql`${feedItems.fullContentMarkdown} LIKE '%' || char(10) || '!' || char(10) || '%'`,
     sql`${feedItems.fullContentMarkdown} LIKE '%269x44.svg%' OR ${feedItems.fullContentMarkdown} LIKE '%31-bligh.svg%'`,

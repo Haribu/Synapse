@@ -878,4 +878,28 @@ _Foreign Affairs_[reported](https://www.foreignaffairs.com/1)earlier today.`;
       "_Foreign Affairs_ [reported](https://www.foreignaffairs.com/1) earlier today."
     );
   });
+
+  it("does not split <img> tags when alt contains '>' and repairs previously leaked img attributes (Bug 08/12/2026 - F1 in Abu Dhabi)", () => {
+    const freshHtml = `<figure><div><p><a href="https://cdn.arstechnica.net/wp-content/uploads/2026/12/GettyImages-2308546496.jpg" target="_blank"><img width="1440" height="960" src="https://cdn.arstechnica.net/wp-content/uploads/2026/12/GettyImages-2308546496-1440x960.jpg" alt="ABU DHABI, UNITED ARAB EMIRATES - DECEMBER 06: <> during the F1 Grand Prix of Abu Dhabi." decoding="async" loading="lazy" srcset="https://cdn.arstechnica.net/wp-content/uploads/2026/12/GettyImages-2308546496-1440x960.jpg 1440w" sizes="auto, (max-width: 1440px) 100vw, 1440px"></a></p></div></figure>`;
+
+    const cleanedFresh = cleanArticleHtml(
+      freshHtml,
+      "F1 in Abu Dhabi: Now no one has to drive these cars again"
+    );
+    expect(cleanedFresh).toContain('referrerpolicy="no-referrer"');
+    expect(cleanedFresh).not.toContain('referrerpolicy=">');
+    expect(cleanedFresh).not.toContain('"&gt;');
+    expect(cleanedFresh).toMatch(/<img\b[^>]*referrerpolicy="no-referrer"[^>]*><\/a>/i);
+
+    const previouslyCorruptedHtml = `<figure><div><p><a href="https://cdn.arstechnica.net/wp-content/uploads/2026/12/GettyImages-2308546496.jpg" target="_blank"><img width="1440" height="960" src="https://cdn.arstechnica.net/wp-content/uploads/2026/12/GettyImages-2308546496-1440x960.jpg" alt="ABU DHABI, UNITED ARAB EMIRATES - DECEMBER 06: &lt; referrerpolicy="> during the F1 Grand Prix of Abu Dhabi at Yas Marina Circuit. (Photo by Bryn Lennon via Getty Images)" decoding="async" loading="lazy" srcset="https://cdn.arstechnica.net/wp-content/uploads/2026/12/GettyImages-2308546496-1440x960.jpg 1440w" sizes="auto, (max-width: 1440px) 100vw, 1440px"&gt;</a></p></div></figure>`;
+
+    const repaired = cleanArticleHtml(
+      previouslyCorruptedHtml,
+      "F1 in Abu Dhabi: Now no one has to drive these cars again"
+    );
+    expect(repaired).toContain('referrerpolicy="no-referrer"');
+    expect(repaired).not.toContain('referrerpolicy=">');
+    expect(repaired).not.toContain('"&gt;');
+    expect(repaired).toMatch(/<img\b[^>]*referrerpolicy="no-referrer"[^>]*><\/a>/i);
+  });
 });

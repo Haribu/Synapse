@@ -66,7 +66,7 @@ export async function GET() {
       const hygiene = sqlite
         .prepare(
           `SELECT
-            (SELECT count(*) FROM feed_items WHERE full_content_html LIKE '%> referrerpolicy=%') AS referrerLeaks,
+            (SELECT count(*) FROM feed_items WHERE full_content_html LIKE '%> referrerpolicy=%' OR full_content_html LIKE '%referrerpolicy=">%') AS referrerLeaks,
             (SELECT count(*) FROM feed_items WHERE snippet LIKE '%{padding%' OR snippet LIKE '%.kadence-%') AS cssSnippetLeaks,
             (SELECT count(*) FROM feedback WHERE status = 'open') AS openFeedbackCount`
         )

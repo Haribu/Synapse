@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [1.6.5] - 2026-12-08
+
+### Fixed
+
+- **Quote-Aware `<img>` & `<iframe>` `referrerpolicy` Injection (`src/lib/utils/clean-article.ts`, `src/lib/services/sync-engine.ts`, `src/app/api/health/route.ts`):**
+  - Replaced naive `[^>]*` tag matching with quote-aware attribute matching so literal `>` characters inside quoted `alt`/`title` attributes (e.g., Getty Images `<>` captions on Ars Technica) never terminate `<img>` early and spill `srcset`/attributes out as a giant clickable link below the image.
+  - Added in-place repair for previously corrupted `<img>` tags in `cleanArticleHtml`, targeted startup cleanup in `rehydrateAndCleanTargetedSources`, `/api/health` leak tracking, and regression unit tests in `src/lib/utils/clean-article.test.ts`.
+- **Prevented Startup Hygiene From Re-Marking Read Articles Unread (`src/lib/services/sync-engine.ts`):**
+  - Removed the unconditional startup `UPDATE feed_items SET is_read = 0 WHERE title LIKE '%United Airlines wants you to check in%'` and stale hardcoded title resets so previously read articles never silently reappear in the Unread triage queue after container restarts.
 
 ## [1.6.4] - 2026-12-04
 

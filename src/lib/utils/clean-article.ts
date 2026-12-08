@@ -993,8 +993,18 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
       ""
     )
     .replace(
-      /<iframe(?=[^>]*src=["']https:\/\/(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)\/embed\/)(?![^>]*referrerpolicy)([^>]*?)(\/?>)/gi,
-      '<iframe$1 referrerpolicy="strict-origin-when-cross-origin"$2'
+      /<iframe\b((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?>)/gi,
+      (match, attrs: string, close: string) => {
+        if (
+          /src=["']https:\/\/(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)\/embed\//i.test(
+            attrs
+          ) &&
+          !/\breferrerpolicy\b/i.test(attrs)
+        ) {
+          return `<iframe${attrs} referrerpolicy="strict-origin-when-cross-origin"${close}`;
+        }
+        return match;
+      }
     )
     // 3a-2. Clean Ars Technica and publisher video containers: unwrap outer ars-video-container and neutralize class="absolute"
     .replace(
@@ -1032,10 +1042,27 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
     ""
   );
 
-  // 4b. Enforce referrerpolicy="no-referrer" on all article <img> tags to bypass cross-origin hotlink protections
+  // 4b. Repair previously corrupted <img> tags where referrerpolicy="no-referrer" split a quoted attribute containing `>`
+  // (e.g. Ars Technica / Getty Images alt="... <> ..." becoming alt="... &lt; referrerpolicy="> ... srcset="..."&gt;)
   html = html.replace(
-    /<img\b(?![^>]*\breferrerpolicy\b)([^>]*?)(\/?>)/gi,
-    '<img$1 referrerpolicy="no-referrer"$2'
+    /(<img\b[^>]*?\balt="[^"]*?)(?:(?:&lt;|<)\s*)?\breferrerpolicy=["']?(?:no-referrer)?["']?\s*>\s*([^<]*?"(?:\s+[a-zA-Z0-9_-]+="[^"]*")*\s*)(?:&gt;|>)/gi,
+    (_match, prefix: string, leaked: string) => {
+      const quoteIdx = leaked.indexOf('"');
+      if (quoteIdx === -1) return _match;
+      const restOfAlt = leaked.slice(0, quoteIdx);
+      const restOfAttrs = leaked.slice(quoteIdx + 1);
+      return `${prefix}${restOfAlt}"${restOfAttrs}>`;
+    }
+  );
+
+  // Enforce referrerpolicy="no-referrer" on all article <img> tags using quote-aware attribute matching
+  // so literal `>` inside alt/title attributes never terminates the tag early
+  html = html.replace(
+    /<img\b((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?>)/gi,
+    (match, attrs: string, close: string) => {
+      if (/\breferrerpolicy\b/i.test(attrs)) return match;
+      return `<img${attrs} referrerpolicy="no-referrer"${close}`;
+    }
   );
 
   // 4c. Remap Cloudflare-blocked Marginal Revolution image mirrors to unblocked original source (Adam Nash Census chart)
