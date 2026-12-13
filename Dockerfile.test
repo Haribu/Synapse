@@ -20,5 +20,9 @@ COPY . .
 # Static type check
 RUN bun x tsc --noEmit
 
+# Drop root privileges for test execution
+RUN chown -R node:node /app
+USER node
+
 # Default command runs test suite
 CMD ["bun", "test"]

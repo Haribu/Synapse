@@ -8,6 +8,8 @@
 
 services:
   synapse:
+    security_opt:
+      - no-new-privileges:true
     environment:
       # Optional: Enable Obsidian integration by mounting your vault into /obsidian-vault
       - OBSIDIAN_VAULT_PATH=/obsidian-vault
