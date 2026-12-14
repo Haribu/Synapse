@@ -1,5 +1,7 @@
 node_modules
 .next
+out
+rust-engine/target
 .git
 .DS_Store
 data

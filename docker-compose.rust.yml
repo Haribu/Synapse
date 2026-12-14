@@ -1,0 +1,31 @@
+# Compose override to run Synapse on the native Rust + Distroless engine.
+# Usage (when ready to cut over):
+#   docker tag synapse-synapse:latest synapse-reader:legacy-node-rollback
+#   docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.rust.yml up -d --build --wait
+
+services:
+  synapse:
+    build:
+      context: .
+      dockerfile: Dockerfile.rust
+    environment:
+      - SYNAPSE_DB_PATH=/app/data/synapse.db
+      - SYNAPSE_BACKUP_DIR=/app/backups
+      - SYNAPSE_STATIC_DIR=/app/static
+      - SYNAPSE_PORT=3000
+      - SYNAPSE_API_KEY=${SYNAPSE_API_KEY:-}
+      - OBSIDIAN_VAULT_PATH=${OBSIDIAN_VAULT_PATH:-}
+      - AUTH_MODE=${AUTH_MODE:-none}
+      - ALLOWED_EMAILS=${ALLOWED_EMAILS:-}
+      - TRUST_LOCALHOST=${TRUST_LOCALHOST:-false}
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    healthcheck:
+      test: ["CMD", "/app/synapse-rs", "healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
