@@ -5,6 +5,7 @@ use crate::feed_parser::parse_feed_bytes;
 use crate::ssrf::{safe_fetch, validate_safe_url};
 use crate::sync::{sync_all_feeds, SyncTelemetry};
 use axum::{
+    body::Bytes,
     extract::{Query, State},
     http::StatusCode,
     middleware,
@@ -12,13 +13,14 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -55,15 +57,39 @@ pub struct ItemsQueryParams {
     pub q: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
+    pub summary: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingListQueryParams {
+    pub summary: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchItemRequest {
-    pub id: String,
+    pub id: Option<String>,
+    pub ids: Option<Vec<String>>,
     pub is_read: Option<bool>,
     pub is_starred: Option<bool>,
     pub is_work: Option<bool>,
+    #[serde(default)]
+    pub work_dispatched_at: Option<serde_json::Value>,
+    pub user_notes: Option<String>,
+    #[serde(default)]
+    pub tags: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostStatsRequest {
+    pub target_type: Option<String>,
+    pub target_id: Option<String>,
+    pub feed_id: Option<String>,
+    pub duration_seconds: Option<i64>,
+    pub word_count: Option<i64>,
+    pub action: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,7 +139,7 @@ pub fn build_router_with_static(state: AppState, static_dir: Option<&str>) -> Ro
                 .patch(patch_reading_list)
                 .delete(delete_reading_list),
         )
-        .route("/api/stats", get(get_stats))
+        .route("/api/stats", get(get_stats).post(post_stats))
         .route("/api/extract", post(post_extract))
         .merge(crate::routes_extra::extra_routes())
         .merge(crate::routes_feeds_items::feeds_items_routes())
@@ -127,6 +153,7 @@ pub fn build_router_with_static(state: AppState, static_dir: Option<&str>) -> Ro
 
     router
         .layer(middleware::from_fn(auth_and_security_middleware))
+        .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
 }
 
@@ -310,6 +337,7 @@ async fn get_items(
         q: params.q,
         limit: params.limit.unwrap_or(50),
         offset: params.offset.unwrap_or(0),
+        summary: params.summary.unwrap_or(false),
     };
 
     match state.db.query_items(&filter) {
@@ -326,12 +354,71 @@ async fn patch_items(
     State(state): State<AppState>,
     Json(body): Json<PatchItemRequest>,
 ) -> Response {
-    match state
-        .db
-        .update_item_flags(&body.id, body.is_read, body.is_starred, body.is_work)
-    {
-        Ok(true) => (StatusCode::OK, Json(json!({ "success": true, "id": body.id }))).into_response(),
-        Ok(false) => (
+    let mut target_ids: Vec<String> = Vec::new();
+    if let Some(ref list) = body.ids {
+        for raw in list {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                target_ids.push(trimmed.to_string());
+            }
+        }
+    }
+    if target_ids.is_empty() {
+        if let Some(ref single) = body.id {
+            let trimmed = single.trim();
+            if !trimmed.is_empty() {
+                target_ids.push(trimmed.to_string());
+            }
+        }
+    }
+    if target_ids.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "id or ids is required" })),
+        )
+            .into_response();
+    }
+
+    let parsed_tags: Option<String> = body.tags.as_ref().and_then(|v| match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Array(arr) => {
+            let parts: Vec<String> = arr
+                .iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect();
+            Some(parts.join(","))
+        }
+        _ => None,
+    });
+
+    let parsed_dispatched: Option<Option<i64>> = body.work_dispatched_at.as_ref().map(|v| match v {
+        serde_json::Value::Null => None,
+        serde_json::Value::Number(n) => n.as_i64(),
+        serde_json::Value::String(s) => DateTime::parse_from_rfc3339(s)
+            .map(|dt| dt.timestamp())
+            .ok(),
+        _ => None,
+    });
+
+    match state.db.update_items_batch(
+        &target_ids,
+        body.is_read,
+        body.is_starred,
+        body.is_work,
+        parsed_dispatched,
+        body.user_notes.as_deref(),
+        parsed_tags.as_deref(),
+    ) {
+        Ok(touched) if touched > 0 => (
+            StatusCode::OK,
+            Json(json!({
+                "success": true,
+                "count": target_ids.len(),
+                "id": target_ids[0],
+            })),
+        )
+            .into_response(),
+        Ok(_) => (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "Item not found" })),
         )
@@ -344,8 +431,11 @@ async fn patch_items(
     }
 }
 
-async fn get_reading_list(State(state): State<AppState>) -> Response {
-    match state.db.list_reading_list() {
+async fn get_reading_list(
+    State(state): State<AppState>,
+    Query(params): Query<ReadingListQueryParams>,
+) -> Response {
+    match state.db.list_reading_list_with_mode(params.summary.unwrap_or(false)) {
         Ok(items) => (StatusCode::OK, Json(json!({ "items": items }))).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -393,9 +483,28 @@ async fn patch_reading_list(
     State(state): State<AppState>,
     Json(body): Json<PatchItemRequest>,
 ) -> Response {
+    let target_id = body
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            body.ids
+                .as_ref()
+                .and_then(|v| v.first())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+        });
+    let Some(id) = target_id else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "id is required" })),
+        )
+            .into_response();
+    };
     match state
         .db
-        .update_reading_list_flags(&body.id, body.is_read, body.is_starred, body.is_work)
+        .update_reading_list_flags(id, body.is_read, body.is_starred, body.is_work)
     {
         Ok(true) => (StatusCode::OK, Json(json!({ "success": true }))).into_response(),
         Ok(false) => (
@@ -450,6 +559,64 @@ async fn get_stats(State(state): State<AppState>) -> Response {
             )
                 .into_response()
         }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn post_stats(State(state): State<AppState>, body: Bytes) -> Response {
+    let parsed: PostStatsRequest = match serde_json::from_slice(&body) {
+        Ok(req) => req,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("Invalid JSON payload: {e}") })),
+            )
+                .into_response();
+        }
+    };
+
+    let Some(target_id) = parsed.target_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "targetId and action are required" })),
+        )
+            .into_response();
+    };
+    let Some(action) = parsed.action.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "targetId and action are required" })),
+        )
+            .into_response();
+    };
+
+    let target_type = parsed
+        .target_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("feed_item");
+    let feed_id = parsed
+        .feed_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let duration_seconds = parsed.duration_seconds.unwrap_or(0).max(0);
+    let word_count = parsed.word_count.unwrap_or(0).max(0);
+
+    match state.db.record_reading_session(
+        target_type,
+        target_id,
+        feed_id,
+        duration_seconds,
+        word_count,
+        action,
+    ) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "success": true }))).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e.to_string() })),
@@ -692,5 +859,225 @@ mod tests {
         assert!(spa_route.text().await.unwrap().contains("Synapse SPA"));
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn regression_batch_patch_ids_notes_stats_post_iso_dates_and_legacy_fts_repair() {
+        // 1. Simulate a pre-existing Next.js DB that had legacy items_fts(content_markdown)
+        //    plus the broken feed_items_fts_ai trigger previously installed by synapse-rs.
+        let tmp_db = std::env::temp_dir().join(format!("synapse-fts-repair-{}.db", uuid::Uuid::new_v4()));
+        {
+            let raw_conn = rusqlite::Connection::open(&tmp_db).unwrap();
+            raw_conn
+                .execute_batch(
+                    r#"
+                    CREATE TABLE feeds (
+                        id TEXT PRIMARY KEY, title TEXT NOT NULL, feed_url TEXT NOT NULL UNIQUE,
+                        site_url TEXT, category TEXT DEFAULT 'General', feed_type TEXT DEFAULT 'rss',
+                        editorial_type TEXT DEFAULT 'independent', auto_full_fetch INTEGER DEFAULT 0,
+                        is_muted INTEGER DEFAULT 0, is_audit_whitelisted INTEGER DEFAULT 0,
+                        icon_url TEXT, last_fetched_at INTEGER, etag TEXT, last_modified TEXT,
+                        error_count INTEGER DEFAULT 0, last_error TEXT, created_at INTEGER NOT NULL
+                    );
+                    CREATE TABLE feed_items (
+                        id TEXT PRIMARY KEY, feed_id TEXT REFERENCES feeds(id) ON DELETE CASCADE,
+                        guid TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, author TEXT,
+                        snippet TEXT, full_content_html TEXT, full_content_markdown TEXT,
+                        is_full_fetched INTEGER DEFAULT 0, media_type TEXT DEFAULT 'article',
+                        video_id TEXT, thumbnail_url TEXT, is_read INTEGER DEFAULT 0,
+                        is_starred INTEGER DEFAULT 0, is_work INTEGER DEFAULT 0,
+                        work_dispatched_at INTEGER, is_engaged_read INTEGER DEFAULT 0,
+                        read_duration_seconds INTEGER DEFAULT 0, user_notes TEXT, tags TEXT,
+                        ai_summary TEXT, cluster_id TEXT, published_at INTEGER, created_at INTEGER NOT NULL
+                    );
+                    CREATE VIRTUAL TABLE items_fts USING fts5(
+                        item_id UNINDEXED, title, snippet, content_markdown,
+                        tokenize = 'porter unicode61'
+                    );
+                    CREATE TRIGGER feed_items_fts_ai AFTER INSERT ON feed_items BEGIN
+                        INSERT INTO items_fts(item_id, title, snippet, full_content_markdown, author)
+                        VALUES (new.id, new.title, new.snippet, new.full_content_markdown, new.author);
+                    END;
+                    "#,
+                )
+                .unwrap();
+        }
+
+        // Opening via SynapseDb must drop broken feed_items_fts_* triggers and repair ingestion
+        let db = SynapseDb::open(tmp_db.to_str().unwrap()).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+
+        let state = AppState {
+            db,
+            started_at: Instant::now(),
+            version: "0.1.0".to_string(),
+            sync_telemetry: Arc::new(RwLock::new(None)),
+        };
+
+        let app = build_router(state);
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = reqwest::Client::new();
+
+        // 2. Ingest 2 items into the repaired legacy DB (would have failed with broken trigger)
+        let rss = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Parity Feed</title>
+            <item><guid>a1</guid><title>Article One</title><link>https://parity.example.org/1</link><description>First</description></item>
+            <item><guid>a2</guid><title>Article Two</title><link>https://parity.example.org/2</link><description>Second</description></item>
+        </channel></rss>"#;
+        let created = client
+            .post(format!("{base}/api/feeds"))
+            .json(&json!({
+                "feedUrl": "https://parity.example.org/rss.xml",
+                "category": "Tech",
+                "rawXml": rss
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let created_json: serde_json::Value = created.json().await.unwrap();
+        assert_eq!(created_json["ingestedItems"], 2);
+        let feed_id = created_json["feed"]["id"].as_str().unwrap().to_string();
+
+        // 3. GET /api/items returns Cache-Control: no-store and ISO-8601 string timestamps
+        let items_resp = client
+            .get(format!("{base}/api/items?unreadOnly=true"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(items_resp.status(), StatusCode::OK);
+        assert!(items_resp
+            .headers()
+            .get("cache-control")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("no-store"));
+        let items_json: serde_json::Value = items_resp.json().await.unwrap();
+        let items = items_json["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items[0]["publishedAt"].as_str().unwrap().contains('T'));
+        assert!(items[0]["createdAt"].as_str().unwrap().contains('T'));
+        let id1 = items[0]["id"].as_str().unwrap().to_string();
+        let id2 = items[1]["id"].as_str().unwrap().to_string();
+
+        // 4. PATCH /api/items with plural `ids` array + notes + tags + work flag (UI contract)
+        let patch_resp = client
+            .patch(format!("{base}/api/items"))
+            .json(&json!({
+                "ids": [id1, id2],
+                "isRead": true,
+                "isWork": true,
+                "userNotes": "Reviewed in Rust",
+                "tags": ["rust", "parity"]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(patch_resp.status(), StatusCode::OK);
+
+        // Verify unreadOnly is now 0 and notes/tags persisted
+        let unread_after: serde_json::Value = client
+            .get(format!("{base}/api/items?unreadOnly=true"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(unread_after["items"].as_array().unwrap().len(), 0);
+
+        let all_after: serde_json::Value = client
+            .get(format!("{base}/api/items"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(all_after["items"][0]["userNotes"], "Reviewed in Rust");
+        assert_eq!(all_after["items"][0]["tags"], "rust,parity");
+        assert!(all_after["items"][0]["workDispatchedAt"].is_string());
+
+        // Unsetting isWork clears workDispatchedAt
+        let unwork_resp = client
+            .patch(format!("{base}/api/items"))
+            .json(&json!({ "ids": [id1], "isWork": false }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unwork_resp.status(), StatusCode::OK);
+
+        // 5. Reading list item merged into GET /api/items?workOnly=true and patchable via PATCH /api/items
+        let rl_created: serde_json::Value = client
+            .post(format!("{base}/api/reading-list"))
+            .json(&json!({
+                "url": "https://research.example.org/paper",
+                "title": "Research Paper",
+                "isWork": true
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let rl_id = rl_created["item"]["id"].as_str().unwrap().to_string();
+
+        let work_items: serde_json::Value = client
+            .get(format!("{base}/api/items?workOnly=true"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(work_items["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|it| it["id"] == rl_id));
+
+        let patch_rl = client
+            .patch(format!("{base}/api/items"))
+            .json(&json!({ "ids": [rl_id], "isRead": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(patch_rl.status(), StatusCode::OK);
+
+        // 6. POST /api/stats dwell beacon succeeds (was 405 Method Not Allowed)
+        let stats_post = client
+            .post(format!("{base}/api/stats"))
+            .json(&json!({
+                "targetType": "feed_item",
+                "targetId": id1,
+                "feedId": feed_id,
+                "durationSeconds": 45,
+                "wordCount": 600,
+                "action": "read"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stats_post.status(), StatusCode::OK);
+
+        let stats_get: serde_json::Value = client
+            .get(format!("{base}/api/stats"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(stats_get["stats"]["engagedItems"], 1);
+        assert_eq!(stats_get["stats"]["totalEngagedSeconds"], 45);
+
+        let _ = std::fs::remove_file(&tmp_db);
     }
 }

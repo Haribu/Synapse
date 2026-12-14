@@ -262,9 +262,30 @@ pub async fn sync_single_feed(db: SynapseDb, feed_id: String) -> SyncFeedResult 
             } else {
                 Some(&hydrated)
             };
-            let inserted = db
-                .ingest_parsed_items(&feed.id, &parsed.items, hyd_ref)
-                .unwrap_or(0);
+            let inserted = match db.ingest_parsed_items(&feed.id, &parsed.items, hyd_ref) {
+                Ok(n) => n,
+                Err(e) => {
+                    let msg = format!("DB ingest failed: {e}");
+                    eprintln!("[synapse-rs] {msg} (feed={})", feed.title);
+                    write_log(
+                        &db,
+                        "ERROR",
+                        "SyncEngine",
+                        &msg,
+                        Some(&json!({ "feedId": feed.id, "feedTitle": feed.title })),
+                    );
+                    let _ = db.update_feed_sync_state(&feed.id, None, None, Some(&msg), true);
+                    return SyncFeedResult {
+                        feed_id,
+                        title: feed.title,
+                        healthy: false,
+                        status: "error".to_string(),
+                        new_items_count: 0,
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        error: Some(msg),
+                    };
+                }
+            };
             let _ = db.update_feed_sync_state(
                 &feed.id,
                 etag.as_deref(),

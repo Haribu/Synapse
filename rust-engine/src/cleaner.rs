@@ -53,7 +53,16 @@ static RE_HTML_TAG_ANY: Lazy<Regex> =
 static RE_JINA_HEADERS: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?im)^(?:Title|URL Source|Published Time|Markdown Content):\s*.*$\n?").unwrap()
 });
+static RE_REG_AD_PREFIX: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?im)^\s*REG\s+AD\s*").unwrap());
+static RE_ARS_STORY_SETTINGS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)Story text\s+Size\s+Width[\s\S]{0,220}?(?:Learn more\]\([^)]+\)|Subscribers only)\s*").unwrap()
+});
 static RE_EXCESS_NEWLINES: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").unwrap());
+static RE_EMPTY_OR_BAD_IFRAME: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?is)<iframe\b[^>]*>.*?</iframe>").unwrap());
+static RE_IFRAME_SRC: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?i)\bsrc\s*=\s*["']([^"']+)["']"#).unwrap());
 static RE_DOUBLE_SEP_TABLE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?:^|\n)\|\s*---\s*\|\s*\n\|\s*---\s*\|(?:\s*\n|$)").unwrap());
 static RE_SEPARATOR_INNER: Lazy<Regex> =
@@ -318,8 +327,14 @@ pub fn clean_article_html(raw_html: &str) -> String {
         return String::new();
     }
     let precleaned = RE_REFERRER_LEAK.replace_all(raw_html, "");
+    let chrome_tags = [
+        "nav", "header", "footer", "aside", "menu", "form", "button", "select", "option",
+        "textarea", "input", "noscript", "svg", "template", "dialog",
+    ];
     let mut builder = ammonia::Builder::default();
     builder
+        .rm_tags(chrome_tags)
+        .add_clean_content_tags(chrome_tags)
         .add_tags(["figure", "figcaption", "iframe"])
         .add_tag_attributes("iframe", ["src", "width", "height", "title"])
         .add_tag_attributes("code", ["class"])
@@ -336,15 +351,137 @@ pub fn clean_article_html(raw_html: &str) -> String {
         });
 
     let sanitized = builder.clean(&precleaned).to_string();
-    // Drop any empty `<iframe></iframe>` whose non-YouTube `src` was filtered out
-    sanitized
-        .replace("<iframe></iframe>", "")
-        .trim()
-        .to_string()
+    // Drop any `<iframe>...</iframe>` whose `src` was stripped (even when width/height/title remain)
+    let without_bad_iframes = RE_EMPTY_OR_BAD_IFRAME.replace_all(&sanitized, |caps: &regex::Captures| {
+        let tag = &caps[0];
+        if let Some(src_cap) = RE_IFRAME_SRC.captures(tag) {
+            if is_safe_youtube_embed(&src_cap[1]) {
+                return tag.to_string();
+            }
+        }
+        String::new()
+    });
+    without_bad_iframes.trim().to_string()
+}
+
+fn normalize_block_key(block: &str) -> String {
+    block
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
+fn deduplicate_exact_halves(block: &str) -> String {
+    let words: Vec<&str> = block.split_whitespace().collect();
+    if words.len() < 10 {
+        return block.to_string();
+    }
+    for start in 0..words.len() {
+        let rem = words.len() - start;
+        if rem >= 10 && rem % 2 == 0 {
+            let half = rem / 2;
+            if words[start..start + half]
+                .iter()
+                .zip(words[start + half..].iter())
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+            {
+                return words[..start + half].join(" ");
+            }
+        }
+    }
+    block.to_string()
+}
+
+/// Deduplicates consecutive identical paragraphs or 2-3 block caption+credit runs
+/// (e.g., Ars Technica responsive caption duplication: "Caption... Credit: Author" repeated).
+pub fn deduplicate_consecutive_blocks(markdown: &str) -> String {
+    let blocks: Vec<String> = markdown
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(deduplicate_exact_halves)
+        .collect();
+    if blocks.len() < 2 {
+        return blocks.join("\n\n");
+    }
+
+    let mut out: Vec<String> = Vec::with_capacity(blocks.len());
+    let mut seen_captions: HashSet<String> = HashSet::new();
+    let mut i = 0;
+    while i < blocks.len() {
+        let norm_single = normalize_block_key(&blocks[i]);
+        // Skip block if the immediately preceding block already ends with this exact text
+        // (e.g. Ars Technica `<figure>` rendering image+caption followed by `<figcaption>` with same caption)
+        if norm_single.len() >= 25 {
+            if let Some(prev) = out.last() {
+                if normalize_block_key(prev).ends_with(&norm_single) {
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+        // Drop repeated Credit / caption lines that appear twice (e.g. Ars Technica responsive captions)
+        if norm_single.len() >= 25
+            && (norm_single.contains("credit:")
+                || (i + 1 < blocks.len() && normalize_block_key(&blocks[i + 1]).starts_with("credit:")))
+        {
+            if !seen_captions.insert(norm_single.clone()) {
+                i += 1;
+                // Also skip its immediately following duplicate "Credit: ..." line(s)
+                if i < blocks.len() && normalize_block_key(&blocks[i]).starts_with("credit:") {
+                    i += 1;
+                    if i < blocks.len() && blocks[i].len() < 40 && !blocks[i].contains('.') {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+        }
+
+        // Check if current block(s) repeat the immediately preceding block(s) (window 1..=3)
+        let mut skipped = false;
+        for win in (1..=3).rev() {
+            if out.len() >= win && i + win <= blocks.len() {
+                let prev_key = normalize_block_key(&out[out.len() - win..].join(" "));
+                let curr_key = normalize_block_key(&blocks[i..i + win].join(" "));
+                if !prev_key.is_empty() && prev_key == curr_key {
+                    i += win;
+                    skipped = true;
+                    break;
+                }
+            }
+        }
+        if !skipped {
+            // Also catch split-block repeats where e.g. ["Caption", "Credit: Author"] is followed by
+            // ["Caption", "Credit:", "Author"] (2 blocks matching 3 blocks when joined)
+            if out.len() >= 2 && i + 3 <= blocks.len() {
+                let prev2 = normalize_block_key(&out[out.len() - 2..].join(" "));
+                let next3 = normalize_block_key(&blocks[i..i + 3].join(" "));
+                if !prev2.is_empty() && prev2 == next3 {
+                    i += 3;
+                    continue;
+                }
+            }
+            if out.len() >= 3 && i + 2 <= blocks.len() {
+                let prev3 = normalize_block_key(&out[out.len() - 3..].join(" "));
+                let next2 = normalize_block_key(&blocks[i..i + 2].join(" "));
+                if !prev3.is_empty() && prev3 == next2 {
+                    i += 2;
+                    continue;
+                }
+            }
+            out.push(blocks[i].clone());
+            i += 1;
+        }
+    }
+
+    out.join("\n\n")
 }
 
 /// Cleans article Markdown, repairing corrupted CSV tables, converting genuine CSV blocks,
-/// stripping Jina Reader metadata headers and trailing promo blocks, and normalizing whitespace.
+/// stripping Jina Reader metadata headers and trailing promo blocks, deduplicating repeated captions,
+/// and normalizing whitespace.
 pub fn clean_article_markdown(raw_md: &str) -> String {
     if raw_md.trim().is_empty() {
         return String::new();
@@ -352,9 +489,10 @@ pub fn clean_article_markdown(raw_md: &str) -> String {
     let repaired = repair_corrupted_markdown_tables(raw_md);
     let with_tables = convert_csv_to_markdown_table(&repaired);
     let stripped = RE_JINA_HEADERS.replace_all(&with_tables, "");
-    RE_EXCESS_NEWLINES
-        .replace_all(stripped.trim(), "\n\n")
-        .into_owned()
+    let without_reg_ad = RE_REG_AD_PREFIX.replace_all(&stripped, "");
+    let without_ars_ctrl = RE_ARS_STORY_SETTINGS.replace_all(&without_reg_ad, "");
+    let collapsed = RE_EXCESS_NEWLINES.replace_all(without_ars_ctrl.trim(), "\n\n");
+    deduplicate_consecutive_blocks(&collapsed)
 }
 
 pub fn is_generic_title(title: &str) -> bool {
@@ -423,5 +561,27 @@ mod tests {
         assert!(!clean.contains("onclick"));
         assert!(!clean.contains("evil.example"));
         assert!(clean.contains("https://www.youtube.com/embed/dQw4w9WgXcQ"));
+    }
+
+    #[test]
+    fn strips_menus_nav_chrome_attributed_bad_iframes_and_duplicate_captions() {
+        let dirty = r#"
+            <header class="site-header"><a href="/">Home</a><a href="/news">News</a></header>
+            <nav class="menu"><ul><li><a href="/security">Security</a></li></ul></nav>
+            <p>Actual article body paragraph.</p>
+            <iframe width="100%" height="420" title="Ad Frame" src="https://ads.example.com/banner"></iframe>
+            <footer>Copyright 2026</footer>
+        "#;
+        let clean = clean_article_html(dirty);
+        assert!(clean.contains("Actual article body paragraph."));
+        assert!(!clean.contains("Home"));
+        assert!(!clean.contains("Security"));
+        assert!(!clean.contains("Copyright"));
+        assert!(!clean.contains("<iframe"));
+
+        let dup_md = "Rivian’s UI is legible and easy to operate.\n\nCredit: Jonathan Gitlin\n\nRivian’s UI is legible and easy to operate.\n\nCredit:\n\nJonathan Gitlin\n\nNext paragraph.";
+        let deduped = clean_article_markdown(dup_md);
+        assert_eq!(deduped.matches("Rivian’s UI is legible").count(), 1);
+        assert!(deduped.contains("Next paragraph."));
     }
 }

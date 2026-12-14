@@ -1,12 +1,39 @@
 use crate::cleaner::clean_url;
 use crate::feed_parser::ParsedItem;
-use chrono::Utc;
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension, ToSql};
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use chrono::{DateTime, Utc};
+use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension, ToSql};
+use serde::{Deserialize, Serialize, Serializer};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use thiserror::Error;
 use uuid::Uuid;
+
+const HYGIENE_CACHE_TTL: Duration = Duration::from_secs(600);
+
+fn epoch_to_iso(ts: i64) -> String {
+    let secs = if ts > 10_000_000_000 { ts / 1000 } else { ts };
+    DateTime::<Utc>::from_timestamp(secs, 0)
+        .unwrap_or_else(Utc::now)
+        .to_rfc3339()
+}
+
+fn serialize_ts_iso<S>(ts: &i64, s: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    s.serialize_str(&epoch_to_iso(*ts))
+}
+
+fn serialize_opt_ts_iso<S>(ts: &Option<i64>, s: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    match ts {
+        Some(v) => s.serialize_some(&epoch_to_iso(*v)),
+        None => s.serialize_none(),
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -52,7 +79,9 @@ pub struct FeedWithCounts {
     pub is_audit_whitelisted: bool,
     pub error_count: i64,
     pub last_error: Option<String>,
+    #[serde(serialize_with = "serialize_opt_ts_iso")]
     pub last_fetched_at: Option<i64>,
+    #[serde(serialize_with = "serialize_ts_iso")]
     pub created_at: i64,
     pub total_articles: i64,
     pub unread_count: i64,
@@ -82,9 +111,14 @@ pub struct FeedItemDto {
     pub is_read: bool,
     pub is_starred: bool,
     pub is_work: bool,
+    #[serde(serialize_with = "serialize_opt_ts_iso")]
     pub work_dispatched_at: Option<i64>,
+    pub user_notes: Option<String>,
+    pub tags: Option<String>,
     pub cluster_id: Option<String>,
+    #[serde(serialize_with = "serialize_opt_ts_iso")]
     pub published_at: Option<i64>,
+    #[serde(serialize_with = "serialize_ts_iso")]
     pub created_at: i64,
 }
 
@@ -103,6 +137,7 @@ pub struct ReadingListItemDto {
     pub is_work: bool,
     pub user_notes: Option<String>,
     pub tags: Option<String>,
+    #[serde(serialize_with = "serialize_ts_iso")]
     pub created_at: i64,
 }
 
@@ -167,28 +202,54 @@ pub struct ItemFilter {
     pub q: Option<String>,
     pub limit: i64,
     pub offset: i64,
+    pub summary: bool,
 }
 
 #[derive(Clone)]
 pub struct SynapseDb {
     conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
+    hygiene_cache: Arc<Mutex<Option<(Instant, i64, i64)>>>,
 }
 
 impl SynapseDb {
     pub fn open(path: &str) -> Result<Self, DbError> {
         let conn = Connection::open(path)?;
         Self::configure_and_migrate(&conn)?;
+        let read_conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        Self::configure_read_conn(&read_conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            read_conn: Arc::new(Mutex::new(read_conn)),
+            hygiene_cache: Arc::new(Mutex::new(None)),
         })
     }
 
     pub fn open_in_memory() -> Result<Self, DbError> {
         let conn = Connection::open_in_memory()?;
         Self::configure_and_migrate(&conn)?;
+        let shared = Arc::new(Mutex::new(conn));
         Ok(Self {
-            conn: Arc::new(Mutex::new(conn)),
+            conn: shared.clone(),
+            read_conn: shared,
+            hygiene_cache: Arc::new(Mutex::new(None)),
         })
+    }
+
+    fn configure_read_conn(conn: &Connection) -> Result<(), rusqlite::Error> {
+        conn.execute_batch(
+            r#"
+            PRAGMA query_only = ON;
+            PRAGMA busy_timeout = 5000;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -64000;
+            PRAGMA mmap_size = 268435456;
+            "#,
+        )?;
+        Ok(())
     }
 
     pub fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, DbError> {
@@ -203,7 +264,9 @@ impl SynapseDb {
             PRAGMA foreign_keys = ON;
             PRAGMA busy_timeout = 5000;
             PRAGMA temp_store = MEMORY;
-            PRAGMA cache_size = -16000;
+            PRAGMA cache_size = -64000;
+            PRAGMA mmap_size = 268435456;
+            PRAGMA wal_autocheckpoint = 1000;
 
             CREATE TABLE IF NOT EXISTS feeds (
                 id TEXT PRIMARY KEY,
@@ -257,6 +320,10 @@ impl SynapseDb {
             CREATE INDEX IF NOT EXISTS feed_items_published_at_idx ON feed_items(published_at);
             CREATE INDEX IF NOT EXISTS feed_items_is_read_idx ON feed_items(is_read);
             CREATE INDEX IF NOT EXISTS feed_items_is_starred_idx ON feed_items(is_starred);
+            CREATE INDEX IF NOT EXISTS feed_items_read_pub_idx ON feed_items(is_read, published_at DESC);
+            CREATE INDEX IF NOT EXISTS feed_items_starred_pub_idx ON feed_items(is_starred, published_at DESC);
+            CREATE INDEX IF NOT EXISTS feed_items_work_pub_idx ON feed_items(is_work, published_at DESC);
+            CREATE INDEX IF NOT EXISTS feed_items_feed_stats_idx ON feed_items(feed_id, is_read, is_engaged_read, published_at);
 
             CREATE TABLE IF NOT EXISTS reading_list (
                 id TEXT PRIMARY KEY,
@@ -358,26 +425,30 @@ impl SynapseDb {
             );
             CREATE INDEX IF NOT EXISTS system_logs_created_idx ON system_logs(created_at DESC);
 
+            DROP TRIGGER IF EXISTS feed_items_fts_ai;
+            DROP TRIGGER IF EXISTS feed_items_fts_au;
+            DROP TRIGGER IF EXISTS feed_items_fts_ad;
+
             CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
                 item_id UNINDEXED,
                 title,
                 snippet,
-                full_content_markdown,
-                author
+                content_markdown,
+                tokenize = 'porter unicode61'
             );
 
-            CREATE TRIGGER IF NOT EXISTS feed_items_fts_ai AFTER INSERT ON feed_items BEGIN
-                INSERT INTO items_fts(item_id, title, snippet, full_content_markdown, author)
-                VALUES (new.id, coalesce(new.title, ''), coalesce(new.snippet, ''), coalesce(new.full_content_markdown, ''), coalesce(new.author, ''));
+            CREATE TRIGGER IF NOT EXISTS feed_items_ai AFTER INSERT ON feed_items BEGIN
+                INSERT INTO items_fts(item_id, title, snippet, content_markdown)
+                VALUES (new.id, coalesce(new.title, ''), coalesce(new.snippet, ''), coalesce(new.full_content_markdown, ''));
             END;
 
-            CREATE TRIGGER IF NOT EXISTS feed_items_fts_au AFTER UPDATE OF title, snippet, full_content_markdown, author ON feed_items BEGIN
+            CREATE TRIGGER IF NOT EXISTS feed_items_au AFTER UPDATE OF title, snippet, full_content_markdown ON feed_items BEGIN
                 DELETE FROM items_fts WHERE item_id = old.id;
-                INSERT INTO items_fts(item_id, title, snippet, full_content_markdown, author)
-                VALUES (new.id, coalesce(new.title, ''), coalesce(new.snippet, ''), coalesce(new.full_content_markdown, ''), coalesce(new.author, ''));
+                INSERT INTO items_fts(item_id, title, snippet, content_markdown)
+                VALUES (new.id, coalesce(new.title, ''), coalesce(new.snippet, ''), coalesce(new.full_content_markdown, ''));
             END;
 
-            CREATE TRIGGER IF NOT EXISTS feed_items_fts_ad AFTER DELETE ON feed_items BEGIN
+            CREATE TRIGGER IF NOT EXISTS feed_items_ad AFTER DELETE ON feed_items BEGIN
                 DELETE FROM items_fts WHERE item_id = old.id;
             END;
             "#,
@@ -386,28 +457,48 @@ impl SynapseDb {
     }
 
     pub fn health_check(&self) -> Result<HygieneMetrics, DbError> {
-        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let conn = self.read_conn.lock().map_err(|_| DbError::LockPoisoned)?;
         let ok: i64 = conn.query_row("SELECT 1", [], |r| r.get(0))?;
         if ok != 1 {
             return Err(DbError::Sqlite(rusqlite::Error::InvalidQuery));
         }
-        let metrics = conn.query_row(
-            r#"
-            SELECT
-                (SELECT count(*) FROM feed_items WHERE full_content_html LIKE '%> referrerpolicy=%' OR full_content_html LIKE '%referrerpolicy=">%') AS referrer_leaks,
-                (SELECT count(*) FROM feed_items WHERE snippet LIKE '%{padding%' OR snippet LIKE '%.kadence-%') AS css_snippet_leaks,
-                (SELECT count(*) FROM feedback WHERE status = 'open') AS open_feedback_count
-            "#,
+
+        let open_feedback_count: i64 = conn.query_row(
+            "SELECT count(*) FROM feedback WHERE status = 'open'",
             [],
-            |r| {
-                Ok(HygieneMetrics {
-                    referrer_leaks: r.get(0)?,
-                    css_snippet_leaks: r.get(1)?,
-                    open_feedback_count: r.get(2)?,
-                })
-            },
+            |r| r.get(0),
         )?;
-        Ok(metrics)
+
+        let cached = self
+            .hygiene_cache
+            .lock()
+            .ok()
+            .and_then(|guard| *guard)
+            .filter(|(ts, _, _)| ts.elapsed() < HYGIENE_CACHE_TTL);
+
+        let (referrer_leaks, css_snippet_leaks) = if let Some((_, rl, css)) = cached {
+            (rl, css)
+        } else {
+            let (rl, css): (i64, i64) = conn.query_row(
+                r#"
+                SELECT
+                    (SELECT count(*) FROM feed_items WHERE full_content_html LIKE '%> referrerpolicy=%' OR full_content_html LIKE '%referrerpolicy=">%') AS referrer_leaks,
+                    (SELECT count(*) FROM feed_items WHERE snippet LIKE '%{padding%' OR snippet LIKE '%.kadence-%') AS css_snippet_leaks
+                "#,
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if let Ok(mut guard) = self.hygiene_cache.lock() {
+                *guard = Some((Instant::now(), rl, css));
+            }
+            (rl, css)
+        };
+
+        Ok(HygieneMetrics {
+            referrer_leaks,
+            css_snippet_leaks,
+            open_feedback_count,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -501,7 +592,7 @@ impl SynapseDb {
     }
 
     pub fn get_all_feed_records(&self) -> Result<Vec<FeedRecord>, DbError> {
-        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let conn = self.read_conn.lock().map_err(|_| DbError::LockPoisoned)?;
         let mut stmt = conn.prepare(
             r#"
             SELECT id, title, feed_url, site_url, coalesce(category, 'General'), coalesce(feed_type, 'rss'),
@@ -540,7 +631,7 @@ impl SynapseDb {
     }
 
     pub fn list_feeds(&self) -> Result<Vec<FeedWithCounts>, DbError> {
-        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let conn = self.read_conn.lock().map_err(|_| DbError::LockPoisoned)?;
         let mut stmt = conn.prepare(
             r#"
             SELECT
@@ -719,24 +810,29 @@ impl SynapseDb {
     pub fn query_items(&self, filter: &ItemFilter) -> Result<Vec<FeedItemDto>, DbError> {
         let limit = if filter.limit <= 0 { 50 } else { filter.limit.min(500) };
         let offset = filter.offset.max(0);
-        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let conn = self.read_conn.lock().map_err(|_| DbError::LockPoisoned)?;
 
-        let mut sql = String::from(
+        let content_cols = if filter.summary {
+            "NULL, NULL"
+        } else {
+            "i.full_content_html, i.full_content_markdown"
+        };
+        let mut sql = format!(
             r#"
             SELECT
                 i.id, i.feed_id, f.title, f.category, f.editorial_type,
                 i.guid, i.title, i.url, i.author, i.snippet,
-                i.full_content_html, i.full_content_markdown, coalesce(i.is_full_fetched, 0),
+                {content_cols}, coalesce(i.is_full_fetched, 0),
                 coalesce(i.media_type, 'article'), i.video_id, i.thumbnail_url,
                 coalesce(i.is_read, 0), coalesce(i.is_starred, 0), coalesce(i.is_work, 0),
-                i.work_dispatched_at, i.cluster_id, i.published_at, i.created_at
+                i.work_dispatched_at, i.user_notes, i.tags, i.cluster_id, i.published_at, i.created_at
             FROM feed_items i
             LEFT JOIN feeds f ON i.feed_id = f.id
             WHERE NOT (
                 (lower(i.url) LIKE '%youtube.com%' OR lower(i.url) LIKE '%youtu.be%')
                 AND (lower(i.url) LIKE '%/shorts/%' OR lower(i.title) LIKE '%#shorts%' OR lower(i.title) LIKE '%#ytshorts%')
             )
-            "#,
+            "#
         );
 
         let mut bind_vals: Vec<Box<dyn ToSql>> = Vec::new();
@@ -759,13 +855,13 @@ impl SynapseDb {
             bind_vals.push(Box::new(cat.clone()));
         }
         if filter.unread_only {
-            sql.push_str(" AND coalesce(i.is_read, 0) = 0 ");
+            sql.push_str(" AND i.is_read = 0 ");
         }
         if filter.starred_only {
-            sql.push_str(" AND coalesce(i.is_starred, 0) = 1 ");
+            sql.push_str(" AND i.is_starred = 1 ");
         }
         if filter.work_only {
-            sql.push_str(" AND coalesce(i.is_work, 0) = 1 ");
+            sql.push_str(" AND i.is_work = 1 ");
         }
         if filter.video_only {
             sql.push_str(" AND (i.media_type = 'video' OR i.video_id IS NOT NULL OR lower(i.url) LIKE '%youtube.com%' OR lower(i.url) LIKE '%youtu.be%') ");
@@ -774,12 +870,23 @@ impl SynapseDb {
             sql.push_str(" AND (coalesce(i.media_type, 'article') != 'video' AND i.video_id IS NULL AND lower(i.url) NOT LIKE '%youtube.com%' AND lower(i.url) NOT LIKE '%youtu.be%') ");
         }
 
-        sql.push_str(" ORDER BY coalesce(i.published_at, i.created_at) DESC LIMIT ? OFFSET ? ");
-        bind_vals.push(Box::new(limit));
-        bind_vals.push(Box::new(offset));
+        let merge_rl_work = filter.work_only && filter.q.as_deref().map(str::trim).unwrap_or("").is_empty();
+        let merge_rl_starred = filter.starred_only
+            && !filter.video_only
+            && filter.feed_id.is_none()
+            && filter.category.is_none()
+            && filter.q.as_deref().map(str::trim).unwrap_or("").is_empty();
+
+        if merge_rl_work || merge_rl_starred {
+            sql.push_str(" ORDER BY i.published_at DESC ");
+        } else {
+            sql.push_str(" ORDER BY i.published_at DESC LIMIT ? OFFSET ? ");
+            bind_vals.push(Box::new(limit));
+            bind_vals.push(Box::new(offset));
+        }
 
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt
+        let mut rows = stmt
             .query_map(params_from_iter(bind_vals.iter().map(|b| b.as_ref())), |r| {
                 Ok(FeedItemDto {
                     id: r.get(0)?,
@@ -802,13 +909,205 @@ impl SynapseDb {
                     is_starred: r.get::<_, i64>(17)? != 0,
                     is_work: r.get::<_, i64>(18)? != 0,
                     work_dispatched_at: r.get(19)?,
-                    cluster_id: r.get(20)?,
-                    published_at: r.get(21)?,
-                    created_at: r.get(22)?,
+                    user_notes: r.get(20)?,
+                    tags: r.get(21)?,
+                    cluster_id: r.get(22)?,
+                    published_at: r.get(23)?,
+                    created_at: r.get(24)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
+
+        if merge_rl_work || merge_rl_starred {
+            let seen_urls: HashSet<String> = rows.iter().map(|it| it.url.clone()).collect();
+            let rl_content_cols = if filter.summary {
+                "NULL, NULL"
+            } else {
+                "full_content_html, full_content_markdown"
+            };
+            let rl_where = if merge_rl_work {
+                "coalesce(is_work, 0) = 1"
+            } else {
+                "coalesce(is_starred, 0) = 1"
+            };
+            let rl_sql = format!(
+                r#"
+                SELECT id, url, title, source_context, ai_summary,
+                       {rl_content_cols},
+                       coalesce(is_read, 0), coalesce(is_starred, 0), coalesce(is_work, 0),
+                       work_dispatched_at, user_notes, tags, created_at
+                FROM reading_list
+                WHERE {rl_where}
+                ORDER BY created_at DESC
+                "#
+            );
+            let mut rl_stmt = conn.prepare(&rl_sql)?;
+            let rl_rows = rl_stmt
+                .query_map([], |r| {
+                    let source_ctx: Option<String> = r.get(3)?;
+                    let feed_title = if merge_rl_work {
+                        match source_ctx.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                            Some(s) => format!("Research: {s}"),
+                            None => "Research Inbox".to_string(),
+                        }
+                    } else {
+                        match source_ctx.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                            Some(s) => format!("Imported: {s}"),
+                            None => "Read Later".to_string(),
+                        }
+                    };
+                    let created_at: i64 = r.get(13)?;
+                    Ok(FeedItemDto {
+                        id: r.get(0)?,
+                        feed_id: None,
+                        feed_title: Some(feed_title),
+                        feed_category: Some(if merge_rl_work { "Research" } else { "Read Later" }.to_string()),
+                        feed_editorial_type: Some("independent".to_string()),
+                        guid: r.get(1)?,
+                        title: r.get(2)?,
+                        url: r.get(1)?,
+                        author: source_ctx,
+                        snippet: r.get(4)?,
+                        full_content_html: r.get(5)?,
+                        full_content_markdown: r.get(6)?,
+                        is_full_fetched: true,
+                        media_type: "article".to_string(),
+                        video_id: None,
+                        thumbnail_url: None,
+                        is_read: r.get::<_, i64>(7)? != 0,
+                        is_starred: r.get::<_, i64>(8)? != 0,
+                        is_work: r.get::<_, i64>(9)? != 0,
+                        work_dispatched_at: r.get(10)?,
+                        user_notes: r.get(11)?,
+                        tags: r.get(12)?,
+                        cluster_id: None,
+                        published_at: Some(created_at),
+                        created_at,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            for rl in rl_rows {
+                if merge_rl_work || !seen_urls.contains(&rl.url) {
+                    rows.push(rl);
+                }
+            }
+            rows.sort_by_key(|it| {
+                let ts = it.published_at.unwrap_or(it.created_at);
+                let secs = if ts > 10_000_000_000 { ts / 1000 } else { ts };
+                std::cmp::Reverse(secs)
+            });
+            let start = (offset as usize).min(rows.len());
+            let end = (start + limit as usize).min(rows.len());
+            rows = rows[start..end].to_vec();
+        }
+
         Ok(rows)
+    }
+
+    /// Fetches a single item (with full HTML/Markdown body) by ID from `feed_items`,
+    /// falling back to `reading_list`. Used for fast lazy-loading when opening an article.
+    pub fn get_item_by_id(&self, id: &str) -> Result<Option<FeedItemDto>, DbError> {
+        let conn = self.read_conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let fi = conn
+            .query_row(
+                r#"
+                SELECT
+                    i.id, i.feed_id, f.title, f.category, f.editorial_type,
+                    i.guid, i.title, i.url, i.author, i.snippet,
+                    i.full_content_html, i.full_content_markdown, coalesce(i.is_full_fetched, 0),
+                    coalesce(i.media_type, 'article'), i.video_id, i.thumbnail_url,
+                    coalesce(i.is_read, 0), coalesce(i.is_starred, 0), coalesce(i.is_work, 0),
+                    i.work_dispatched_at, i.user_notes, i.tags, i.cluster_id, i.published_at, i.created_at
+                FROM feed_items i
+                LEFT JOIN feeds f ON i.feed_id = f.id
+                WHERE i.id = ?1
+                "#,
+                params![id],
+                |r| {
+                    Ok(FeedItemDto {
+                        id: r.get(0)?,
+                        feed_id: r.get(1)?,
+                        feed_title: r.get(2)?,
+                        feed_category: r.get(3)?,
+                        feed_editorial_type: r.get(4)?,
+                        guid: r.get(5)?,
+                        title: r.get(6)?,
+                        url: r.get(7)?,
+                        author: r.get(8)?,
+                        snippet: r.get(9)?,
+                        full_content_html: r.get(10)?,
+                        full_content_markdown: r.get(11)?,
+                        is_full_fetched: r.get::<_, i64>(12)? != 0,
+                        media_type: r.get(13)?,
+                        video_id: r.get(14)?,
+                        thumbnail_url: r.get(15)?,
+                        is_read: r.get::<_, i64>(16)? != 0,
+                        is_starred: r.get::<_, i64>(17)? != 0,
+                        is_work: r.get::<_, i64>(18)? != 0,
+                        work_dispatched_at: r.get(19)?,
+                        user_notes: r.get(20)?,
+                        tags: r.get(21)?,
+                        cluster_id: r.get(22)?,
+                        published_at: r.get(23)?,
+                        created_at: r.get(24)?,
+                    })
+                },
+            )
+            .optional()?;
+        if fi.is_some() {
+            return Ok(fi);
+        }
+
+        let rl = conn
+            .query_row(
+                r#"
+                SELECT id, url, title, source_context, ai_summary,
+                       full_content_html, full_content_markdown,
+                       coalesce(is_read, 0), coalesce(is_starred, 0), coalesce(is_work, 0),
+                       work_dispatched_at, user_notes, tags, created_at
+                FROM reading_list
+                WHERE id = ?1
+                "#,
+                params![id],
+                |r| {
+                    let source_ctx: Option<String> = r.get(3)?;
+                    let feed_title = match source_ctx.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        Some(s) => format!("Newsletter: {s}"),
+                        None => "Deep Research".to_string(),
+                    };
+                    let created_at: i64 = r.get(13)?;
+                    Ok(FeedItemDto {
+                        id: r.get(0)?,
+                        feed_id: None,
+                        feed_title: Some(feed_title),
+                        feed_category: Some("Research".to_string()),
+                        feed_editorial_type: Some("independent".to_string()),
+                        guid: r.get(1)?,
+                        title: r.get(2)?,
+                        url: r.get(1)?,
+                        author: source_ctx,
+                        snippet: r.get(4)?,
+                        full_content_html: r.get(5)?,
+                        full_content_markdown: r.get(6)?,
+                        is_full_fetched: true,
+                        media_type: "article".to_string(),
+                        video_id: None,
+                        thumbnail_url: None,
+                        is_read: r.get::<_, i64>(7)? != 0,
+                        is_starred: r.get::<_, i64>(8)? != 0,
+                        is_work: r.get::<_, i64>(9)? != 0,
+                        work_dispatched_at: r.get(10)?,
+                        user_notes: r.get(11)?,
+                        tags: r.get(12)?,
+                        cluster_id: None,
+                        published_at: Some(created_at),
+                        created_at,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(rl)
     }
 
     /// Updates `is_read`, `is_starred`, and/or `is_work` on `feed_items`, AND atomically synchronizes
@@ -820,52 +1119,286 @@ impl SynapseDb {
         is_starred: Option<bool>,
         is_work: Option<bool>,
     ) -> Result<bool, DbError> {
+        let updated = self.update_items_batch(
+            &[id.to_string()],
+            is_read,
+            is_starred,
+            is_work,
+            None,
+            None,
+            None,
+        )?;
+        Ok(updated > 0)
+    }
+
+    /// Batch-updates `feed_items` and `reading_list` for one or more item IDs, matching Next.js
+    /// `PATCH /api/items` parity (`ids` or `id`, `isRead`, `isStarred`, `isWork`, `workDispatchedAt`,
+    /// `userNotes`, `tags`) plus cross-table `is_starred` synchronization by URL and title.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_items_batch(
+        &self,
+        ids: &[String],
+        is_read: Option<bool>,
+        is_starred: Option<bool>,
+        is_work: Option<bool>,
+        work_dispatched_at: Option<Option<i64>>,
+        user_notes: Option<&str>,
+        tags: Option<&str>,
+    ) -> Result<usize, DbError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
         let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
         let tx = conn.transaction()?;
+        let mut touched_total = 0usize;
+        let mut matched_urls: HashSet<String> = HashSet::new();
+        let mut matched_titles: HashSet<String> = HashSet::new();
 
-        let target: Option<(String, String)> = tx
-            .query_row(
-                "SELECT url, title FROM feed_items WHERE id = ?1",
-                params![id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
+        for id in ids {
+            let fi_target: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT url, title FROM feed_items WHERE id = ?1",
+                    params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
 
-        let Some((raw_url, title)) = target else {
-            return Ok(false);
-        };
-        let cleaned = clean_url(&raw_url);
+            if let Some((raw_url, title)) = fi_target {
+                touched_total += 1;
+                matched_urls.insert(raw_url.clone());
+                matched_urls.insert(clean_url(&raw_url));
+                if !title.trim().is_empty() {
+                    matched_titles.insert(title.trim().to_string());
+                }
 
-        if let Some(read) = is_read {
-            tx.execute(
-                "UPDATE feed_items SET is_read = ?1 WHERE id = ?2",
-                params![read as i64, id],
-            )?;
+                if let Some(read) = is_read {
+                    tx.execute(
+                        "UPDATE feed_items SET is_read = ?1 WHERE id = ?2",
+                        params![read as i64, id],
+                    )?;
+                }
+                if let Some(work) = is_work {
+                    if work {
+                        let dispatched = Utc::now().timestamp();
+                        tx.execute(
+                            "UPDATE feed_items SET is_work = 1, work_dispatched_at = coalesce(work_dispatched_at, ?1) WHERE id = ?2",
+                            params![dispatched, id],
+                        )?;
+                    } else {
+                        tx.execute(
+                            "UPDATE feed_items SET is_work = 0, work_dispatched_at = NULL WHERE id = ?1",
+                            params![id],
+                        )?;
+                    }
+                }
+                if let Some(explicit_dispatched) = work_dispatched_at {
+                    tx.execute(
+                        "UPDATE feed_items SET work_dispatched_at = ?1 WHERE id = ?2",
+                        params![explicit_dispatched, id],
+                    )?;
+                }
+                if let Some(notes) = user_notes {
+                    tx.execute(
+                        "UPDATE feed_items SET user_notes = ?1 WHERE id = ?2",
+                        params![notes, id],
+                    )?;
+                }
+                if let Some(tag_str) = tags {
+                    tx.execute(
+                        "UPDATE feed_items SET tags = ?1 WHERE id = ?2",
+                        params![tag_str, id],
+                    )?;
+                }
+                if let Some(starred) = is_starred {
+                    tx.execute(
+                        "UPDATE feed_items SET is_starred = ?1 WHERE id = ?2",
+                        params![starred as i64, id],
+                    )?;
+                }
+            }
+
+            let rl_target: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT url, title FROM reading_list WHERE id = ?1",
+                    params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+
+            if let Some((raw_url, title)) = rl_target {
+                touched_total += 1;
+                matched_urls.insert(raw_url.clone());
+                matched_urls.insert(clean_url(&raw_url));
+                if !title.trim().is_empty() {
+                    matched_titles.insert(title.trim().to_string());
+                }
+
+                if let Some(read) = is_read {
+                    tx.execute(
+                        "UPDATE reading_list SET is_read = ?1 WHERE id = ?2",
+                        params![read as i64, id],
+                    )?;
+                }
+                if let Some(work) = is_work {
+                    if work {
+                        tx.execute(
+                            "UPDATE reading_list SET is_work = 1 WHERE id = ?1",
+                            params![id],
+                        )?;
+                    } else {
+                        tx.execute(
+                            "UPDATE reading_list SET is_work = 0, work_dispatched_at = NULL WHERE id = ?1",
+                            params![id],
+                        )?;
+                    }
+                }
+                if let Some(explicit_dispatched) = work_dispatched_at {
+                    tx.execute(
+                        "UPDATE reading_list SET work_dispatched_at = ?1 WHERE id = ?2",
+                        params![explicit_dispatched, id],
+                    )?;
+                }
+                if let Some(notes) = user_notes {
+                    tx.execute(
+                        "UPDATE reading_list SET user_notes = ?1 WHERE id = ?2",
+                        params![notes, id],
+                    )?;
+                }
+                if let Some(tag_str) = tags {
+                    tx.execute(
+                        "UPDATE reading_list SET tags = ?1 WHERE id = ?2",
+                        params![tag_str, id],
+                    )?;
+                }
+                if let Some(starred) = is_starred {
+                    tx.execute(
+                        "UPDATE reading_list SET is_starred = ?1 WHERE id = ?2",
+                        params![starred as i64, id],
+                    )?;
+                }
+            }
         }
-        if let Some(work) = is_work {
-            let dispatched = if work { Some(Utc::now().timestamp()) } else { None };
-            tx.execute(
-                "UPDATE feed_items SET is_work = ?1, work_dispatched_at = coalesce(?2, work_dispatched_at) WHERE id = ?3",
-                params![work as i64, dispatched, id],
-            )?;
-        }
+
         if let Some(starred) = is_starred {
             let flag = starred as i64;
+            for url in &matched_urls {
+                tx.execute(
+                    "UPDATE feed_items SET is_starred = ?1 WHERE url = ?2",
+                    params![flag, url],
+                )?;
+                tx.execute(
+                    "UPDATE reading_list SET is_starred = ?1 WHERE url = ?2",
+                    params![flag, url],
+                )?;
+            }
+            for title in &matched_titles {
+                tx.execute(
+                    "UPDATE feed_items SET is_starred = ?1 WHERE title = ?2",
+                    params![flag, title],
+                )?;
+                tx.execute(
+                    "UPDATE reading_list SET is_starred = ?1 WHERE title = ?2",
+                    params![flag, title],
+                )?;
+            }
+            for id in ids {
+                tx.execute(
+                    "UPDATE reading_list SET is_starred = ?1 WHERE source_feed_item_id = ?2",
+                    params![flag, id],
+                )?;
+            }
+        }
+
+        tx.commit()?;
+        Ok(touched_total)
+    }
+
+    pub fn record_reading_session(
+        &self,
+        target_type: &str,
+        target_id: &str,
+        feed_id: Option<&str>,
+        duration_seconds: i64,
+        word_count: i64,
+        action: &str,
+    ) -> Result<(), DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().timestamp();
+
+        tx.execute(
+            r#"
+            INSERT INTO reading_sessions (id, target_type, target_id, feed_id, duration_seconds, word_count, action, timestamp)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "#,
+            params![id, target_type, target_id, feed_id, duration_seconds, word_count, action, now],
+        )?;
+
+        let is_engaged = action == "read" || duration_seconds >= 30;
+        if target_type == "feed_item" {
+            if is_engaged {
+                tx.execute(
+                    "UPDATE feed_items SET is_engaged_read = 1, read_duration_seconds = coalesce(read_duration_seconds, 0) + ?1 WHERE id = ?2",
+                    params![duration_seconds, target_id],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE feed_items SET read_duration_seconds = coalesce(read_duration_seconds, 0) + ?1 WHERE id = ?2",
+                    params![duration_seconds, target_id],
+                )?;
+            }
+        } else if target_type == "reading_list" && is_engaged {
             tx.execute(
-                "UPDATE feed_items SET is_starred = ?1 WHERE id = ?2 OR url = ?3",
-                params![flag, id, cleaned],
-            )?;
-            tx.execute(
-                "UPDATE reading_list SET is_starred = ?1 WHERE source_feed_item_id = ?2 OR url = ?3 OR title = ?4",
-                params![flag, id, cleaned, title],
+                "UPDATE reading_list SET is_read = 1 WHERE id = ?1",
+                params![target_id],
             )?;
         }
 
         tx.commit()?;
-        Ok(true)
+        Ok(())
     }
 
     pub fn list_reading_list(&self) -> Result<Vec<ReadingListItemDto>, DbError> {
+        self.list_reading_list_with_mode(false)
+    }
+
+    pub fn list_reading_list_with_mode(&self, summary: bool) -> Result<Vec<ReadingListItemDto>, DbError> {
+        if summary {
+            let conn = self.read_conn.lock().map_err(|_| DbError::LockPoisoned)?;
+            let mut stmt = conn.prepare(
+                r#"
+                SELECT id, url, title, source_feed_item_id, source_context,
+                       NULL, NULL,
+                       coalesce(is_read, 0), coalesce(is_starred, 0), coalesce(is_work, 0),
+                       user_notes, tags, created_at
+                FROM reading_list
+                WHERE coalesce(is_starred, 0) = 0
+                ORDER BY created_at DESC
+                "#,
+            )?;
+            let mapped = stmt
+                .query_map([], |r| {
+                    Ok(ReadingListItemDto {
+                        id: r.get(0)?,
+                        url: r.get(1)?,
+                        title: r.get(2)?,
+                        source_feed_item_id: r.get(3)?,
+                        source_context: r.get(4)?,
+                        full_content_html: r.get(5)?,
+                        full_content_markdown: r.get(6)?,
+                        is_read: r.get::<_, i64>(7)? != 0,
+                        is_starred: r.get::<_, i64>(8)? != 0,
+                        is_work: r.get::<_, i64>(9)? != 0,
+                        user_notes: r.get(10)?,
+                        tags: r.get(11)?,
+                        created_at: r.get(12)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(mapped);
+        }
+
         let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
         let tx = conn.transaction()?;
 
@@ -1086,7 +1619,7 @@ impl SynapseDb {
     }
 
     pub fn compute_stats(&self) -> Result<StatsResponse, DbError> {
-        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let conn = self.read_conn.lock().map_err(|_| DbError::LockPoisoned)?;
 
         let (total_items, triaged_items, engaged_items, starred_items, hydrated_items): (i64, i64, i64, i64, i64) =
             conn.query_row(
@@ -1300,5 +1833,39 @@ mod tests {
             })
             .unwrap();
         assert_eq!(after_del.len(), 0);
+    }
+
+    #[test]
+    fn hot_queries_use_composite_indexes_and_health_caches_hygiene() {
+        let db = SynapseDb::open_in_memory().unwrap();
+        let conn = db.lock_conn().unwrap();
+
+        let mut stmt = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT i.id FROM feed_items i LEFT JOIN feeds f ON i.feed_id = f.id WHERE i.is_read = 0 ORDER BY i.published_at DESC LIMIT 50",
+            )
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        let joined = plan.join(" | ");
+        assert!(
+            joined.contains("feed_items_read_pub_idx"),
+            "Expected feed_items_read_pub_idx in plan, got: {joined}"
+        );
+        assert!(
+            !joined.contains("TEMP B-TREE"),
+            "Unexpected temp B-tree sort in plan: {joined}"
+        );
+        drop(stmt);
+        drop(conn);
+
+        // First call populates hygiene cache, second call hits cache
+        let h1 = db.health_check().unwrap();
+        let h2 = db.health_check().unwrap();
+        assert_eq!(h1.referrer_leaks, h2.referrer_leaks);
+        assert_eq!(h1.css_snippet_leaks, h2.css_snippet_leaks);
     }
 }

@@ -101,6 +101,157 @@ pub fn discover_canonical_url(doc: &Html, base_url: Option<&str>) -> Option<Stri
     None
 }
 
+static SEL_CHROME: Lazy<Selector> = Lazy::new(|| {
+    Selector::parse("nav, header, footer, aside, form, menu, [role=\"navigation\"], [role=\"banner\"], [role=\"contentinfo\"]")
+        .unwrap()
+});
+
+fn is_boilerplate_token(token: &str) -> bool {
+    matches!(
+        token,
+        "nav"
+            | "navbar"
+            | "navigation"
+            | "menu"
+            | "menubar"
+            | "submenu"
+            | "masthead"
+            | "site-header"
+            | "site-footer"
+            | "topbar"
+            | "top-bar"
+            | "breadcrumb"
+            | "breadcrumbs"
+            | "sidebar"
+            | "share"
+            | "share-bar"
+            | "social"
+            | "social-share"
+            | "related"
+            | "related-posts"
+            | "promo"
+            | "newsletter"
+            | "subscribe"
+            | "cookie"
+            | "consent"
+            | "sr-only"
+            | "visually-hidden"
+            | "screen-reader-text"
+            | "advert"
+            | "advertisement"
+            | "ad-slot"
+            | "adunit"
+            | "ad-unit"
+            | "ad-wrapper"
+            | "ad-container"
+            | "story-settings"
+            | "text-settings"
+            | "font-settings"
+            | "reader-settings"
+            | "story-tags"
+            | "article-tags"
+            | "tag-list"
+            | "comments"
+            | "comment-section"
+    )
+}
+
+fn should_skip_element(el: &scraper::node::Element) -> bool {
+    let tag = el.name();
+    if matches!(
+        tag,
+        "script"
+            | "style"
+            | "noscript"
+            | "nav"
+            | "header"
+            | "footer"
+            | "aside"
+            | "form"
+            | "button"
+            | "menu"
+            | "svg"
+            | "template"
+            | "dialog"
+            | "select"
+            | "option"
+            | "input"
+            | "textarea"
+    ) {
+        return true;
+    }
+    if el.attr("aria-hidden").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false) {
+        return true;
+    }
+    if let Some(role) = el.attr("role") {
+        let r = role.trim().to_ascii_lowercase();
+        if matches!(r.as_str(), "navigation" | "banner" | "contentinfo" | "complementary" | "search") {
+            return true;
+        }
+    }
+    for attr_name in ["class", "id"] {
+        if let Some(val) = el.attr(attr_name) {
+            for tok in val.split(|c: char| c.is_whitespace() || c == '_') {
+                let lower = tok.to_ascii_lowercase();
+                if is_boilerplate_token(&lower) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Serializes an element's inner HTML while omitting boilerplate subtrees (`nav`, `header`,
+/// `footer`, `aside`, `menu`, `aria-hidden="true"`, `.sidebar`, `.newsletter`, etc.).
+fn serialize_filtered_inner_html(node: NodeRef<'_, Node>, out: &mut String) {
+    for child in node.children() {
+        match child.value() {
+            Node::Text(t) => {
+                for ch in t.text.chars() {
+                    match ch {
+                        '&' => out.push_str("&amp;"),
+                        '<' => out.push_str("&lt;"),
+                        '>' => out.push_str("&gt;"),
+                        _ => out.push(ch),
+                    }
+                }
+            }
+            Node::Element(el) => {
+                if should_skip_element(el) {
+                    continue;
+                }
+                let tag = el.name();
+                out.push('<');
+                out.push_str(tag);
+                for (name, val) in el.attrs() {
+                    out.push(' ');
+                    out.push_str(name);
+                    out.push_str("=\"");
+                    for ch in val.chars() {
+                        match ch {
+                            '&' => out.push_str("&amp;"),
+                            '"' => out.push_str("&quot;"),
+                            '<' => out.push_str("&lt;"),
+                            '>' => out.push_str("&gt;"),
+                            _ => out.push(ch),
+                        }
+                    }
+                    out.push('"');
+                }
+                out.push('>');
+                if !matches!(tag, "img" | "br" | "hr" | "meta" | "link" | "source" | "wbr") {
+                    serialize_filtered_inner_html(child, out);
+                    out.push_str("</");
+                    out.push_str(tag);
+                    out.push('>');
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn score_element(el: &ElementRef<'_>) -> i64 {
     let tag = el.value().name();
     let class_id = format!(
@@ -110,27 +261,47 @@ fn score_element(el: &ElementRef<'_>) -> i64 {
     )
     .to_ascii_lowercase();
 
-    if matches!(tag, "nav" | "footer" | "header" | "aside" | "form" | "script" | "style") {
+    if should_skip_element(el.value()) {
         return -500;
     }
 
     let mut score: i64 = match tag {
-        "article" => 80,
-        "main" => 50,
+        "article" => 110,
+        "main" => 70,
         "section" => 15,
+        "body" => -150,
         _ => 0,
     };
 
-    for pos in ["article", "post-content", "entry-content", "article-body", "prose", "story", "markdown"] {
+    for pos in [
+        "article-body",
+        "article_body",
+        "post-content",
+        "entry-content",
+        "article-content",
+        "story-body",
+        "post-body",
+        "prose",
+        "markdown",
+        "article",
+        "story",
+    ] {
         if class_id.contains(pos) {
-            score += 45;
+            score += 55;
         }
     }
-    for neg in ["sidebar", "comment", "footer", "nav", "menu", "cookie", "banner", "promo", "related"] {
+    if el.value().attr("id").map(|v| v.eq_ignore_ascii_case("body")).unwrap_or(false) {
+        score += 90;
+    }
+    for neg in ["sidebar", "comment", "footer", "nav", "menu", "cookie", "banner", "promo", "related", "masthead"] {
         if class_id.contains(neg) {
-            score -= 60;
+            score -= 80;
         }
     }
+
+    // Penalize outer page wrappers that enclose site navigation / headers / footers
+    let chrome_count = el.select(&SEL_CHROME).count() as i64;
+    score -= chrome_count * 70;
 
     let p_chars: usize = el
         .select(&SEL_P)
@@ -146,8 +317,8 @@ fn score_element(el: &ElementRef<'_>) -> i64 {
     score += (total_text_len / 60) as i64;
 
     let link_density_pct = (link_text_len * 100) / total_text_len;
-    if link_density_pct > 45 {
-        score -= (link_density_pct as i64) * 2;
+    if link_density_pct > 40 {
+        score -= (link_density_pct as i64) * 3;
     }
 
     score
@@ -213,10 +384,7 @@ fn render_node_to_md(node: NodeRef<'_, Node>, out: &mut String, inline_mode: boo
         }
         Node::Element(el) => {
             let tag = el.name();
-            if matches!(
-                tag,
-                "script" | "style" | "noscript" | "nav" | "footer" | "aside" | "form" | "button"
-            ) {
+            if should_skip_element(el) {
                 return;
             }
 
@@ -320,6 +488,24 @@ fn render_node_to_md(node: NodeRef<'_, Node>, out: &mut String, inline_mode: boo
                     let txt = collect_inline_text(node);
                     if !txt.is_empty() {
                         out.push_str(&format!("\n\n> {}\n\n", txt));
+                    }
+                }
+                "figcaption" => {
+                    let txt = collect_inline_text(node);
+                    if !txt.is_empty() {
+                        // Deduplicate exact repeated caption text (e.g. Ars Technica dual mobile/desktop caption divs)
+                        let words: Vec<&str> = txt.split_whitespace().collect();
+                        let deduped = if words.len() >= 6 && words.len() % 2 == 0 {
+                            let half = words.len() / 2;
+                            if words[..half] == words[half..] {
+                                words[..half].join(" ")
+                            } else {
+                                words.join(" ")
+                            }
+                        } else {
+                            words.join(" ")
+                        };
+                        out.push_str(&format!("\n\n{}\n\n", deduped));
                     }
                 }
                 "strong" | "b" => {
@@ -434,7 +620,7 @@ pub fn extract_from_html(raw_html: &str, page_url: Option<&str>) -> Option<Extra
     });
 
     let candidate_sel = Selector::parse(
-        "article, main, [role=\"main\"], .post-content, .article-body, .entry-content, div, section, body",
+        "article, main, [role=\"main\"], #body, .article_body, .post-content, .article-body, .entry-content, .article-content, .story-body, div, section, body",
     )
     .unwrap();
 
@@ -448,7 +634,9 @@ pub fn extract_from_html(raw_html: &str, page_url: Option<&str>) -> Option<Extra
         }
     }
 
-    let winning_raw_html = best_el.map(|el| el.inner_html())?;
+    let winning_el = best_el?;
+    let mut winning_raw_html = String::with_capacity(4096);
+    serialize_filtered_inner_html(*winning_el, &mut winning_raw_html);
     let content_html = clean_article_html(&winning_raw_html);
     let content_markdown = html_to_gfm_markdown(&content_html);
 

@@ -22,7 +22,7 @@ services:
       resources:
         limits:
           cpus: "1.0"
-          memory: 256M
+          memory: 512M
     healthcheck:
       test: ["CMD", "/app/synapse-rs", "healthcheck"]
       interval: 15s

@@ -160,7 +160,7 @@ console.log(
   JSON.stringify(
     {
       engine: "js-jsdom-readability-dompurify-turndown",
-      runtime: `Bun ${Bun.version} (Synapse JS deps)`,
+      runtime: `Bun ${(globalThis as any).Bun?.version ?? process.version} (Synapse JS deps)`,
       iterations,
       rssParse: {
         totalMs: Number(rssTotalMs.toFixed(2)),

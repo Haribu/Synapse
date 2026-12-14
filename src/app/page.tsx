@@ -138,9 +138,9 @@ export default function HomePage() {
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
     try {
       const [starredRes, watchRes, researchRes] = await Promise.all([
-        fetch("/api/items?starredOnly=true&textOnly=true&limit=500"),
-        fetch("/api/items?starredOnly=true&videoOnly=true&limit=500"),
-        fetch("/api/reading-list"),
+        fetch("/api/items?starredOnly=true&textOnly=true&limit=500&summary=true"),
+        fetch("/api/items?starredOnly=true&videoOnly=true&limit=500&summary=true"),
+        fetch("/api/reading-list?summary=true"),
       ]);
       const [starredData, watchData, researchData] = await Promise.all([
         starredRes.json(),
@@ -321,8 +321,8 @@ export default function HomePage() {
 
       if (selectedView === "reading_queue") {
         const [rlRes, starRes] = await Promise.all([
-          fetch("/api/reading-list"),
-          fetch("/api/items?starredOnly=true&textOnly=true&limit=500"),
+          fetch("/api/reading-list?summary=true"),
+          fetch("/api/items?starredOnly=true&textOnly=true&limit=500&summary=true"),
         ]);
         const [rlData, starData] = await Promise.all([rlRes.json(), starRes.json()]);
         const loadedReadingList = (rlData.items || []).map((it: any) => ({
@@ -349,7 +349,7 @@ export default function HomePage() {
       }
 
       if (selectedView === "reading_list") {
-        const res = await fetch("/api/reading-list");
+        const res = await fetch("/api/reading-list?summary=true");
         const data = await res.json();
         const loadedReadingList = (data.items || []).map((it: any) => ({
           ...it,
@@ -366,6 +366,7 @@ export default function HomePage() {
       const effectiveLimit =
         selectedView === "starred" || selectedView === "watch_later" ? 500 : limit;
       params.set("limit", String(effectiveLimit));
+      params.set("summary", "true");
       if (selectedView === "unread") params.set("unreadOnly", "true");
       if (selectedView === "starred") {
         params.set("starredOnly", "true");
@@ -450,6 +451,47 @@ export default function HomePage() {
 
   const activeItem = items.find((it) => it.id === selectedItemId) || null;
   const activeIndex = items.findIndex((it) => it.id === selectedItemId);
+  const hydratedBodyIdsRef = useRef<Set<string>>(new Set());
+
+  // Lazy-load full HTML/Markdown body on article open so list endpoints stay lightweight (?summary=true).
+  useEffect(() => {
+    if (!selectedItemId || typeof navigator === "undefined" || !navigator.onLine) return;
+    const current = items.find((it) => it.id === selectedItemId);
+    if (!current) return;
+    if (current.fullContentHtml || current.fullContentMarkdown) return;
+    if (hydratedBodyIdsRef.current.has(selectedItemId)) return;
+
+    hydratedBodyIdsRef.current.add(selectedItemId);
+    let cancelled = false;
+    fetch(`/api/items/${selectedItemId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.item) return;
+        const full = data.item;
+        setItems((prev) =>
+          prev.map((it) =>
+            it.id === selectedItemId
+              ? {
+                  ...it,
+                  fullContentHtml: full.fullContentHtml ?? it.fullContentHtml,
+                  fullContentMarkdown: full.fullContentMarkdown ?? it.fullContentMarkdown,
+                  isFullFetched: full.isFullFetched ?? it.isFullFetched,
+                  userNotes: full.userNotes ?? it.userNotes,
+                  tags: full.tags ?? it.tags,
+                }
+              : it
+          )
+        );
+        saveArticlesToOfflineCache([full]);
+      })
+      .catch(() => {
+        hydratedBodyIdsRef.current.delete(selectedItemId);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedItemId, items]);
 
   const totalUnread = useMemo(
     () => feeds.reduce((sum, f) => sum + (f.unreadCount || 0), 0),

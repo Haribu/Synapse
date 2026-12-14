@@ -51,9 +51,11 @@ pub fn feeds_items_routes() -> Router<AppState> {
         )
         .route("/api/feeds/:id/check", post(post_feed_check))
         .route("/api/items/mark-all-read", post(post_items_mark_all_read))
+        .route("/api/items/:id", get(get_item_by_id))
         .route("/api/items/:id/hydrate", post(post_item_hydrate))
         .route("/api/items/:id/markdown", get(get_item_markdown))
         .route("/api/items/:id/obsidian", post(post_item_obsidian))
+        .route("/api/items/:id/google-docs", post(post_item_google_docs))
 }
 
 fn err_500(msg: impl ToString) -> Response {
@@ -1208,6 +1210,130 @@ async fn post_items_mark_all_read(
             .into_response(),
         Err(e) => err_500(e),
     }
+}
+
+// ---------------------------------------------------------------------------
+// /api/items/:id & /api/items/:id/google-docs
+// ---------------------------------------------------------------------------
+
+async fn get_item_by_id(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    match state.db.get_item_by_id(&id) {
+        Ok(Some(item)) => (StatusCode::OK, Json(json!({ "item": item }))).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Item not found" })),
+        )
+            .into_response(),
+        Err(e) => err_500(e),
+    }
+}
+
+async fn post_item_google_docs(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let item = match state.db.get_item_by_id(&id) {
+        Ok(Some(it)) => it,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "Item not found" })),
+            )
+                .into_response()
+        }
+        Err(e) => return err_500(e),
+    };
+
+    let oauth_token = std::env::var("GOOGLE_OAUTH_ACCESS_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let Some(token) = oauth_token else {
+        let encoded_title: String = url::form_urlencoded::byte_serialize(item.title.as_bytes()).collect();
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "success": true,
+                "docId": "draft-pending-auth",
+                "docUrl": format!("https://docs.google.com/document/create?title={encoded_title}"),
+            })),
+        )
+            .into_response();
+    };
+
+    let client = reqwest::Client::new();
+    let create_res = match client
+        .post("https://docs.googleapis.com/v1/documents")
+        .bearer_auth(&token)
+        .json(&json!({ "title": item.title }))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r,
+        Ok(r) => return err_500(format!("Google Docs create failed: HTTP {}", r.status())),
+        Err(e) => return err_500(format!("Google Docs network error: {e}")),
+    };
+
+    let created: Value = match create_res.json().await {
+        Ok(v) => v,
+        Err(e) => return err_500(format!("Invalid Google Docs response: {e}")),
+    };
+    let Some(doc_id) = created.get("documentId").and_then(|v| v.as_str()) else {
+        return err_500("Google Docs response missing documentId");
+    };
+
+    let body_md = item
+        .full_content_markdown
+        .as_deref()
+        .or(item.snippet.as_deref())
+        .unwrap_or("No content");
+    let text_body = format!(
+        "Title: {}\nSource: {}\nAuthor: {}\nDate: {}\n\n---\n\n{}",
+        item.title,
+        item.url,
+        item.author.as_deref().unwrap_or("Unknown"),
+        Utc::now().format("%Y-%m-%d"),
+        body_md
+    );
+
+    let _ = client
+        .post(format!(
+            "https://docs.googleapis.com/v1/documents/{doc_id}:batchUpdate"
+        ))
+        .bearer_auth(&token)
+        .json(&json!({
+            "requests": [{
+                "insertText": {
+                    "location": { "index": 1 },
+                    "text": text_body
+                }
+            }]
+        }))
+        .send()
+        .await;
+
+    let _ = state.db.record_reading_session(
+        if item.feed_id.is_some() { "feed_item" } else { "reading_list" },
+        &item.id,
+        item.feed_id.as_deref(),
+        0,
+        body_md.split_whitespace().count() as i64,
+        "google_docs",
+    );
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "success": true,
+            "docId": doc_id,
+            "docUrl": format!("https://docs.google.com/document/d/{doc_id}/edit"),
+        })),
+    )
+        .into_response()
 }
 
 // ---------------------------------------------------------------------------
