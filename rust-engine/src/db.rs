@@ -210,6 +210,7 @@ pub struct SynapseDb {
     conn: Arc<Mutex<Connection>>,
     read_conn: Arc<Mutex<Connection>>,
     hygiene_cache: Arc<Mutex<Option<(Instant, i64, i64)>>>,
+    db_path: Option<String>,
 }
 
 impl SynapseDb {
@@ -225,6 +226,7 @@ impl SynapseDb {
             conn: Arc::new(Mutex::new(conn)),
             read_conn: Arc::new(Mutex::new(read_conn)),
             hygiene_cache: Arc::new(Mutex::new(None)),
+            db_path: Some(path.to_string()),
         })
     }
 
@@ -236,6 +238,7 @@ impl SynapseDb {
             conn: shared.clone(),
             read_conn: shared,
             hygiene_cache: Arc::new(Mutex::new(None)),
+            db_path: None,
         })
     }
 
@@ -1730,6 +1733,342 @@ impl SynapseDb {
             category_stats,
             written_vs_video,
         })
+    }
+
+    /// Computes the full `StatsData` JSON payload expected by `StatsView.tsx`,
+    /// preserving `stats` and `lastSync` keys for backward compatibility.
+    pub fn compute_full_stats_json(
+        &self,
+        last_sync: Option<&crate::sync::SyncTelemetry>,
+    ) -> Result<serde_json::Value, DbError> {
+        let base = self.compute_stats()?;
+        let conn = self.read_conn.lock().map_err(|_| DbError::LockPoisoned)?;
+
+        let (gdocs_saved, logged_seconds, flicked_count, skimmed_count, engaged_sessions): (
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+        ) = conn.query_row(
+            r#"
+            SELECT
+                count(case when action = 'google_docs' then 1 else null end),
+                coalesce(sum(min(duration_seconds, 1800)), 0),
+                count(case when action = 'flick' then 1 else null end),
+                count(case when action = 'skim' then 1 else null end),
+                count(case when action = 'read' then 1 else null end)
+            FROM reading_sessions
+            "#,
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+
+        let (engaged_articles, watched_videos, watched_seconds): (i64, i64, i64) = conn.query_row(
+            r#"
+            SELECT
+                count(distinct case when rs.action = 'read' and coalesce(f.feed_type, 'rss') != 'youtube' then rs.target_id else null end),
+                count(distinct case when rs.action = 'read' and f.feed_type = 'youtube' then rs.target_id else null end),
+                coalesce(sum(case when rs.action = 'read' and f.feed_type = 'youtube' then min(rs.duration_seconds, 1800) else 0 end), 0)
+            FROM reading_sessions rs
+            LEFT JOIN feeds f ON f.id = rs.feed_id
+            "#,
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+
+        let (starred_read, starred_engaged): (i64, i64) = conn.query_row(
+            r#"
+            SELECT
+                count(case when is_read = 1 then 1 else null end),
+                count(case when is_engaged_read = 1 then 1 else null end)
+            FROM feed_items
+            WHERE is_starred = 1
+            "#,
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+
+        let mut media_stmt = conn.prepare(
+            "SELECT coalesce(media_type, 'article'), count(*) FROM feed_items GROUP BY coalesce(media_type, 'article')",
+        )?;
+        let media_breakdown: Vec<serde_json::Value> = media_stmt
+            .query_map([], |r| {
+                Ok(serde_json::json!({
+                    "type": r.get::<_, String>(0)?,
+                    "count": r.get::<_, i64>(1)?,
+                }))
+            })?
+            .filter_map(Result::ok)
+            .collect();
+
+        // 14-day daily velocity + reading streak from reading_sessions
+        let mut day_map: HashMap<String, (i64, i64, i64, i64)> = HashMap::new();
+        let mut active_days: HashSet<String> = HashSet::new();
+        let mut sess_stmt = conn.prepare(
+            "SELECT timestamp, action FROM reading_sessions ORDER BY timestamp DESC LIMIT 5000",
+        )?;
+        let sess_rows = sess_stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .filter_map(Result::ok);
+        for (raw_ts, action) in sess_rows {
+            let secs = if raw_ts > 10_000_000_000 { raw_ts / 1000 } else { raw_ts };
+            if let Some(dt) = DateTime::<Utc>::from_timestamp(secs, 0) {
+                let day = dt.format("%Y-%m-%d").to_string();
+                active_days.insert(day.clone());
+                let entry = day_map.entry(day).or_insert((0, 0, 0, 0));
+                entry.0 += 1;
+                match action.as_str() {
+                    "read" => entry.1 += 1,
+                    "skim" => entry.2 += 1,
+                    "flick" => entry.3 += 1,
+                    _ => {}
+                }
+            }
+        }
+
+        let today = Utc::now().date_naive();
+        let today_str = today.format("%Y-%m-%d").to_string();
+        let is_streak_active_today = active_days.contains(&today_str);
+        let mut streak_days: i64 = 0;
+        let mut cursor = if is_streak_active_today {
+            today
+        } else {
+            today.pred_opt().unwrap_or(today)
+        };
+        while active_days.contains(&cursor.format("%Y-%m-%d").to_string()) {
+            streak_days += 1;
+            let Some(prev) = cursor.pred_opt() else { break };
+            cursor = prev;
+        }
+
+        let mut daily_velocity: Vec<serde_json::Value> = Vec::with_capacity(14);
+        for days_ago in (0..14).rev() {
+            let d = today - chrono::Duration::days(days_ago);
+            let key = d.format("%Y-%m-%d").to_string();
+            let (cnt, eng, skm, flk) = day_map.get(&key).copied().unwrap_or((0, 0, 0, 0));
+            daily_velocity.push(serde_json::json!({
+                "date": key,
+                "count": cnt,
+                "engaged": eng,
+                "skimmed": skm,
+                "flicked": flk,
+            }));
+        }
+
+        // Feed counts & nerdStats
+        let (feeds_count, muted_count, whitelisted_count, vendor_count): (i64, i64, i64, i64) =
+            conn.query_row(
+                r#"
+                SELECT
+                    count(*),
+                    count(case when is_muted = 1 then 1 else null end),
+                    count(case when is_audit_whitelisted = 1 then 1 else null end),
+                    count(case when editorial_type = 'vendor' then 1 else null end)
+                FROM feeds
+                "#,
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+        let feedback_count: i64 = conn.query_row("SELECT count(*) FROM feedback", [], |r| r.get(0))?;
+        let sessions_count: i64 =
+            conn.query_row("SELECT count(*) FROM reading_sessions", [], |r| r.get(0))?;
+        let fts_count: i64 = conn
+            .query_row("SELECT count(*) FROM items_fts", [], |r| r.get(0))
+            .unwrap_or(0);
+
+        let page_size: i64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0)).unwrap_or(4096);
+        let page_count: i64 = conn.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap_or(0);
+        let freelist_count: i64 =
+            conn.query_row("PRAGMA freelist_count", [], |r| r.get(0)).unwrap_or(0);
+
+        let (db_size_bytes, wal_size_bytes) = if let Some(ref p) = self.db_path {
+            let db_sz = std::fs::metadata(p).map(|m| m.len() as i64).unwrap_or(page_size * page_count);
+            let wal_sz = std::fs::metadata(format!("{p}-wal"))
+                .map(|m| m.len() as i64)
+                .unwrap_or(0);
+            (db_sz, wal_sz)
+        } else {
+            (page_size * page_count, 0)
+        };
+        let total_disk_mb = format!("{:.2}", (db_size_bytes + wal_size_bytes) as f64 / (1024.0 * 1024.0));
+
+        let mut top_stmt = conn.prepare(
+            r#"
+            SELECT f.title, f.category, f.editorial_type, count(i.id) AS item_count
+            FROM feeds f
+            LEFT JOIN feed_items i ON i.feed_id = f.id
+            GROUP BY f.id
+            ORDER BY item_count DESC
+            LIMIT 10
+            "#,
+        )?;
+        let top_feeds: Vec<serde_json::Value> = top_stmt
+            .query_map([], |r| {
+                Ok(serde_json::json!({
+                    "title": r.get::<_, String>(0)?,
+                    "category": r.get::<_, Option<String>>(1)?,
+                    "editorialType": r.get::<_, Option<String>>(2)?,
+                    "itemCount": r.get::<_, i64>(3)?,
+                }))
+            })?
+            .filter_map(Result::ok)
+            .collect();
+
+        let mut most_read_stmt = conn.prepare(
+            r#"
+            SELECT
+                f.title, f.category, f.editorial_type,
+                count(case when i.is_read = 1 then 1 else null end) AS read_cnt,
+                count(i.id) AS total_cnt,
+                count(case when i.is_engaged_read = 1 then 1 else null end) AS eng_cnt,
+                coalesce(sum(i.read_duration_seconds), 0) AS eng_secs
+            FROM feeds f
+            LEFT JOIN feed_items i ON i.feed_id = f.id
+            GROUP BY f.id
+            HAVING read_cnt > 0 OR eng_cnt > 0
+            ORDER BY eng_secs DESC, eng_cnt DESC, read_cnt DESC
+            LIMIT 10
+            "#,
+        )?;
+        let most_read_feeds: Vec<serde_json::Value> = most_read_stmt
+            .query_map([], |r| {
+                Ok(serde_json::json!({
+                    "title": r.get::<_, String>(0)?,
+                    "category": r.get::<_, Option<String>>(1)?,
+                    "editorialType": r.get::<_, Option<String>>(2)?,
+                    "readCount": r.get::<_, i64>(3)?,
+                    "totalCount": r.get::<_, i64>(4)?,
+                    "engagedCount": r.get::<_, i64>(5)?,
+                    "engagedSeconds": r.get::<_, i64>(6)?,
+                }))
+            })?
+            .filter_map(Result::ok)
+            .collect();
+
+        let estimated_minutes_read = if base.total_engaged_seconds > 0 {
+            (base.total_engaged_seconds as f64 / 60.0).round() as i64
+        } else {
+            0
+        };
+        let engaged_total = base.engaged_items.max(engaged_sessions);
+        let engagement_ratio = if base.triaged_items > 0 {
+            ((engaged_total as f64 / base.triaged_items as f64) * 100.0).round() as i64
+        } else {
+            0
+        };
+
+        let sync_tel = last_sync.map(|t| {
+            serde_json::json!({
+                "lastSyncAt": t.last_sync_at,
+                "durationMs": t.duration_ms,
+                "totalFeeds": t.total_feeds,
+                "standardFeedsChecked": t.total_feeds,
+                "youtubeFeedsChecked": 0,
+                "adaptiveSkippedCount": 0,
+                "healthyCount": t.healthy_count,
+                "errorCount": t.error_count,
+                "newArticlesTotal": t.new_articles_total,
+                "nextScheduledAt": null,
+            })
+        });
+
+        Ok(serde_json::json!({
+            "summary": {
+                "totalArticles": base.total_items,
+                "readArticles": base.triaged_items,
+                "engagedArticles": engaged_total,
+                "flickedArticles": flicked_count,
+                "skimmedArticles": skimmed_count,
+                "engagementRatio": engagement_ratio,
+                "unreadArticles": (base.total_items - base.triaged_items).max(0),
+                "starredArticles": base.starred_items,
+                "hydratedArticles": base.hydrated_items,
+                "researchInboxCount": base.reading_list_total,
+                "boardsCount": base.boards_total,
+                "obsidianSaved": base.obsidian_saved,
+                "gdocsSaved": gdocs_saved,
+                "totalWordsRead": base.total_words_read,
+                "estimatedMinutesRead": estimated_minutes_read,
+                "loggedSeconds": logged_seconds,
+                "streakDays": streak_days,
+                "isStreakActiveToday": is_streak_active_today,
+            },
+            "queueClearance": {
+                "starred": {
+                    "total": base.starred_items,
+                    "read": starred_read,
+                    "engaged": starred_engaged,
+                    "pending": (base.starred_items - starred_read).max(0),
+                },
+                "research": {
+                    "total": base.reading_list_total,
+                    "read": base.reading_list_read,
+                    "pending": (base.reading_list_total - base.reading_list_read).max(0),
+                },
+                "obsidianNotesSaved": base.obsidian_saved,
+                "gdocsNotesSaved": gdocs_saved,
+            },
+            "categories": base.category_stats,
+            "mediaBreakdown": media_breakdown,
+            "contentSplit": {
+                "written": {
+                    "total": base.written_vs_video.total_articles,
+                    "read": base.written_vs_video.read_articles,
+                    "engaged": engaged_articles,
+                    "wordsRead": base.total_words_read,
+                    "minutesRead": estimated_minutes_read,
+                },
+                "video": {
+                    "total": base.written_vs_video.total_videos,
+                    "triaged": base.written_vs_video.triaged_videos,
+                    "watched": watched_videos,
+                    "watchHours": ((watched_seconds as f64 / 3600.0) * 10.0).round() / 10.0,
+                    "watchMinutes": (watched_seconds as f64 / 60.0).round() as i64,
+                    "watchLater": base.written_vs_video.watch_later_videos,
+                },
+            },
+            "noiseStats": {
+                "sponsoredCount": 0,
+                "roundupCount": 0,
+                "vendorCount": vendor_count,
+                "readCount": base.triaged_items,
+                "totalSuppressed": 0,
+            },
+            "feedAudit": {
+                "totalAudited": feeds_count,
+                "recommendedCount": 0,
+                "loudExhaustionCount": 0,
+                "duplicateCount": 0,
+                "dormantCount": 0,
+                "mutedCount": muted_count,
+                "whitelistedCount": whitelisted_count,
+                "totalWastedArticles": 0,
+            },
+            "dailyVelocity": daily_velocity,
+            "nerdStats": {
+                "dbSizeBytes": db_size_bytes,
+                "walSizeBytes": wal_size_bytes,
+                "totalDiskMb": total_disk_mb,
+                "pageSize": page_size,
+                "pageCount": page_count,
+                "freelistCount": freelist_count,
+                "mostReadFeeds": most_read_feeds,
+                "highestVolumeFeeds": top_feeds,
+                "topFeeds": top_feeds,
+                "tableCounts": {
+                    "feeds": feeds_count,
+                    "feedItems": base.total_items,
+                    "readingList": base.reading_list_total,
+                    "readingSessions": sessions_count,
+                    "feedback": feedback_count,
+                    "ftsIndexed": fts_count,
+                },
+                "syncTelemetry": sync_tel,
+            },
+            "stats": base,
+            "lastSync": last_sync,
+        }))
     }
 }
 

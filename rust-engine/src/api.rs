@@ -547,18 +547,9 @@ async fn delete_reading_list(
 }
 
 async fn get_stats(State(state): State<AppState>) -> Response {
-    match state.db.compute_stats() {
-        Ok(stats) => {
-            let last_sync = state.sync_telemetry.read().await.clone();
-            (
-                StatusCode::OK,
-                Json(json!({
-                    "stats": stats,
-                    "lastSync": last_sync,
-                })),
-            )
-                .into_response()
-        }
+    let last_sync = state.sync_telemetry.read().await.clone();
+    match state.db.compute_full_stats_json(last_sync.as_ref()) {
+        Ok(payload) => (StatusCode::OK, Json(payload)).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e.to_string() })),

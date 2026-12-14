@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.0.0-rc.1] - 2026-12-14
+
+### Added
+- **Native Rust Backend (`synapse-rs`) & Distroless Container (`Dockerfile.rust`, `docker-compose.rust.yml`):** Zero-JSDOM Axum + SQLite/FTS5 API server, Ammonia HTML sanitizer, native Readability extractor, and static Next.js SPA delivery.
+- **Brotli & Gzip Compression (`tower-http`):** Enabled `CompressionLayer` across all API and static responses.
+- **Lazy Article Body Loading (`GET /api/items/:id` & `?summary=true`):** List views and backlog summary queries now transfer lightweight metadata (~28 KB JSON / Brotli) and hydrate full article bodies on open in ~1–2 ms.
+- **Full `StatsView` Analytics Parity (`GET /api/stats` & `POST /api/stats`):** Complete reading summary, queue clearance, category/media/written-vs-video splits, 14-day daily velocity, streak tracking, dwell-time beacon ingestion, and SQLite nerd stats.
+- **Google Docs Export Route (`POST /api/items/:id/google-docs`):** Native Rust port with OAuth Bearer support and draft fallback.
+
+### Changed
+- **SQLite Performance Tuning:** Dedicated `SQLITE_OPEN_READ_ONLY` WAL read connection, 64 MB page cache, 256 MB `mmap_size`, 10-minute cached healthcheck hygiene scans, and composite covering indexes (`feed_items_read_pub_idx`, `feed_items_starred_pub_idx`, `feed_items_work_pub_idx`, `feed_items_feed_stats_idx`). Container RAM limit raised to `512M`.
+
+### Fixed
+- **Read/Star/Work/Notes Persistence (`PATCH /api/items`):** Accepted plural `ids` arrays alongside singular `id`, added `userNotes`, `tags`, and `workDispatchedAt` updates across both `feed_items` and `reading_list`, and added `Cache-Control: no-store` on `/api/*`.
+- **Live DB FTS5 Sync Ingestion:** Dropped mismatched `feed_items_fts_*` triggers on startup and aligned `items_fts` triggers with the canonical `content_markdown` column; surfaced DB ingest errors instead of swallowing them.
+- **ISO-8601 Timestamps & `reading_list` Merges:** Serialized `publishedAt`/`createdAt`/`lastFetchedAt` as RFC3339 strings and merged `reading_list` items into `workOnly` and `starredOnly` views.
+- **Article Formatting Hardening (`extractor.rs` & `cleaner.rs`):** Dropped `nav`/`header`/`footer`/`aside`/`menu`/`form`/`svg` subtrees via `ammonia` `rm_tags` + `add_clean_content_tags`, stripped attributed non-YouTube `<iframe>`s, removed The Register `REG AD`/tag chrome and Ars Technica's `Story text` widget, and deduplicated repeated `<figcaption>` blocks.
+
 ## [1.6.6] - 2026-12-08
 
 ### Fixed
