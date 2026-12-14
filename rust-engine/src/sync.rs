@@ -1,14 +1,44 @@
 use crate::db::SynapseDb;
 use crate::extractor::extract_from_html;
 use crate::feed_parser::{classify_http_feed_response, FeedFetchOutcome};
+use crate::logger::write_log;
 use crate::ssrf::safe_fetch;
 use chrono::Utc;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, IF_MODIFIED_SINCE, IF_NONE_MATCH};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{RwLock, Semaphore};
+
+const RSS_CADENCE_SECS: i64 = 25 * 60;
+const YOUTUBE_CADENCE_SECS: i64 = 2 * 60 * 60;
+const YOUTUBE_POOL_CONCURRENCY: usize = 2;
+const YOUTUBE_POLITE_DELAY_MS: u64 = 350;
+
+pub fn is_youtube_feed(feed_type: &str, feed_url: &str) -> bool {
+    feed_type.eq_ignore_ascii_case("youtube")
+        || feed_url.contains("youtube.com/feeds/videos.xml")
+        || feed_url.contains("youtu.be/")
+}
+
+pub fn is_feed_due(is_youtube: bool, last_fetched_at: Option<i64>, now_ts: i64) -> bool {
+    let Some(raw_ts) = last_fetched_at else {
+        return true;
+    };
+    let ts_secs = if raw_ts > 10_000_000_000 {
+        raw_ts / 1000
+    } else {
+        raw_ts
+    };
+    let cadence = if is_youtube {
+        YOUTUBE_CADENCE_SECS
+    } else {
+        RSS_CADENCE_SECS
+    };
+    now_ts.saturating_sub(ts_secs) >= cadence
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -286,25 +316,69 @@ pub async fn sync_all_feeds(
     telemetry: Arc<RwLock<Option<SyncTelemetry>>>,
     concurrency: usize,
 ) -> SyncBatchSummary {
+    sync_feeds_dual_pool(db, telemetry, concurrency, true).await
+}
+
+pub async fn sync_due_feeds(
+    db: SynapseDb,
+    telemetry: Arc<RwLock<Option<SyncTelemetry>>>,
+    rss_concurrency: usize,
+) -> SyncBatchSummary {
+    sync_feeds_dual_pool(db, telemetry, rss_concurrency, false).await
+}
+
+async fn sync_feeds_dual_pool(
+    db: SynapseDb,
+    telemetry: Arc<RwLock<Option<SyncTelemetry>>>,
+    rss_concurrency: usize,
+    force_all: bool,
+) -> SyncBatchSummary {
     let started = Instant::now();
+    let now_ts = Utc::now().timestamp();
     let feeds = db.get_all_feed_records().unwrap_or_default();
     let total_feeds = feeds.len();
-    let sem = Arc::new(Semaphore::new(concurrency.max(1)));
+
+    let rss_sem = Arc::new(Semaphore::new(rss_concurrency.clamp(1, 8)));
+    let yt_sem = Arc::new(Semaphore::new(YOUTUBE_POOL_CONCURRENCY));
     let mut handles = Vec::with_capacity(total_feeds);
+    let mut skipped_fresh = 0usize;
+    let mut rss_polled = 0usize;
+    let mut yt_polled = 0usize;
 
     for feed in feeds {
-        let sem_clone = sem.clone();
+        let is_yt = is_youtube_feed(&feed.feed_type, &feed.feed_url);
+        if !force_all && !feed.is_muted && !is_feed_due(is_yt, feed.last_fetched_at, now_ts) {
+            skipped_fresh += 1;
+            continue;
+        }
+
+        if is_yt {
+            yt_polled += 1;
+        } else {
+            rss_polled += 1;
+        }
+
+        let sem_clone = if is_yt {
+            yt_sem.clone()
+        } else {
+            rss_sem.clone()
+        };
         let db_clone = db.clone();
         let fid = feed.id;
         handles.push(tokio::spawn(async move {
             let _permit = sem_clone.acquire_owned().await.ok();
-            sync_single_feed(db_clone, fid).await
+            let res = sync_single_feed(db_clone, fid).await;
+            if is_yt && res.status != "not_modified" {
+                tokio::time::sleep(Duration::from_millis(YOUTUBE_POLITE_DELAY_MS)).await;
+            }
+            res
         }));
     }
 
-    let mut healthy_count = 0;
-    let mut error_count = 0;
-    let mut new_articles_total = 0;
+    let mut healthy_count = skipped_fresh;
+    let mut error_count = 0usize;
+    let mut new_articles_total = 0usize;
+    let mut error_buckets: HashMap<String, usize> = HashMap::new();
 
     for h in handles {
         if let Ok(res) = h.await {
@@ -312,12 +386,27 @@ pub async fn sync_all_feeds(
                 healthy_count += 1;
             } else {
                 error_count += 1;
+                let reason = res
+                    .error
+                    .as_deref()
+                    .unwrap_or("Unknown error")
+                    .chars()
+                    .take(80)
+                    .collect::<String>();
+                *error_buckets.entry(reason).or_insert(0) += 1;
             }
             new_articles_total += res.new_items_count;
         } else {
             error_count += 1;
+            *error_buckets
+                .entry("Task join panic".to_string())
+                .or_insert(0) += 1;
         }
     }
+
+    let mut top_errors: Vec<(String, usize)> = error_buckets.into_iter().collect();
+    top_errors.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
+    top_errors.truncate(5);
 
     let duration_ms = started.elapsed().as_millis() as u64;
     {
@@ -331,6 +420,46 @@ pub async fn sync_all_feeds(
             new_articles_total,
         });
     }
+
+    let log_msg = format!(
+        "Dual-pool sync ({}ms): {}/{} healthy (rss={}, yt={}, skipped_fresh={}), +{} new, {} errors",
+        duration_ms,
+        healthy_count,
+        total_feeds,
+        rss_polled,
+        yt_polled,
+        skipped_fresh,
+        new_articles_total,
+        error_count
+    );
+    eprintln!("[synapse-rs] {log_msg}");
+    if !top_errors.is_empty() {
+        for (err, count) in &top_errors {
+            eprintln!("[synapse-rs]   └─ [{count}x] {err}");
+        }
+    }
+
+    let top_err_json: Vec<_> = top_errors
+        .iter()
+        .map(|(reason, count)| json!({ "reason": reason, "count": count }))
+        .collect();
+    write_log(
+        &db,
+        if error_count > 0 { "WARN" } else { "SYNC" },
+        "SyncEngine",
+        &log_msg,
+        Some(&json!({
+            "durationMs": duration_ms,
+            "totalFeeds": total_feeds,
+            "healthyCount": healthy_count,
+            "errorCount": error_count,
+            "rssPolled": rss_polled,
+            "ytPolled": yt_polled,
+            "skippedFresh": skipped_fresh,
+            "newArticlesTotal": new_articles_total,
+            "topErrors": top_err_json,
+        })),
+    );
 
     SyncBatchSummary {
         total_feeds,
@@ -386,10 +515,35 @@ mod tests {
         assert!(r2.healthy);
 
         let telemetry = Arc::new(RwLock::new(None));
-        let summary = sync_all_feeds(db, telemetry.clone(), 4).await;
+        let summary = sync_all_feeds(db.clone(), telemetry.clone(), 4).await;
         assert_eq!(summary.total_feeds, 2);
         assert_eq!(summary.healthy_count, 2);
         assert_eq!(summary.error_count, 0);
         assert!(telemetry.read().await.is_some());
+
+        // Verify dual-pool sync wrote telemetry to system_logs
+        let logs = crate::logger::get_recent_logs(&db, 5);
+        assert!(!logs.is_empty());
+        assert_eq!(logs[0].tag, "SyncEngine");
+    }
+
+    #[test]
+    fn dual_pool_cadence_separates_rss_25m_and_youtube_2h() {
+        assert!(is_youtube_feed("youtube", "https://example.com/rss"));
+        assert!(is_youtube_feed(
+            "rss",
+            "https://www.youtube.com/feeds/videos.xml?channel_id=UC123"
+        ));
+        assert!(!is_youtube_feed("rss", "https://krebsonsecurity.com/feed/"));
+
+        let now = 1_800_000_000;
+        // RSS: 20m ago not due, 26m ago due
+        assert!(!is_feed_due(false, Some(now - 20 * 60), now));
+        assert!(is_feed_due(false, Some(now - 26 * 60), now));
+        // YouTube: 90m ago not due, 121m ago due
+        assert!(!is_feed_due(true, Some(now - 90 * 60), now));
+        assert!(is_feed_due(true, Some(now - 121 * 60), now));
+        // Never fetched is always due
+        assert!(is_feed_due(true, None, now));
     }
 }

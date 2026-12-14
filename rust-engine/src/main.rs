@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use synapse_rs::api::{build_router_with_static, AppState};
 use synapse_rs::bench::run_benchmark;
 use synapse_rs::db::SynapseDb;
-use synapse_rs::sync::sync_all_feeds;
+use synapse_rs::sync::sync_due_feeds;
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
 
@@ -82,7 +82,7 @@ async fn main() {
                 .ok()
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(3000);
-            let mut sync_interval_secs: u64 = 1800;
+            let mut sync_interval_secs: u64 = 1500;
 
             let mut i = 1;
             while i < args.len() {
@@ -127,14 +127,7 @@ async fn main() {
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_secs(3)).await;
                     loop {
-                        let summary = sync_all_feeds(bg_db.clone(), bg_tel.clone(), 10).await;
-                        eprintln!(
-                            "[synapse-rs] Background sync finished in {}ms: {}/{} healthy, +{} new items",
-                            summary.duration_ms,
-                            summary.healthy_count,
-                            summary.total_feeds,
-                            summary.new_articles_total
-                        );
+                        let _ = sync_due_feeds(bg_db.clone(), bg_tel.clone(), 8).await;
                         tokio::time::sleep(Duration::from_secs(sync_interval_secs)).await;
                     }
                 });
