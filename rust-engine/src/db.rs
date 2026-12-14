@@ -727,6 +727,15 @@ impl SynapseDb {
         hydrated_html_md: Option<&HashMap<String, (String, String)>>,
     ) -> Result<usize, DbError> {
         let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let auto_full_fetch: bool = conn
+            .query_row(
+                "SELECT auto_full_fetch FROM feeds WHERE id = ?1",
+                params![feed_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .unwrap_or(0)
+            != 0;
         let tx = conn.transaction()?;
         let now = Utc::now().timestamp();
         let mut inserted = 0;
@@ -749,8 +758,22 @@ impl SynapseDb {
                 hydrated_html_md.and_then(|map| map.get(&item.guid))
             {
                 (Some(h.clone()), Some(m.clone()), 1_i64)
+            } else if let Some(ref raw_content) = item.content {
+                let cleaned_html = crate::cleaner::clean_article_html(raw_content);
+                let cleaned_md = crate::extractor::html_to_gfm_markdown(&cleaned_html);
+                let mark_full = if !auto_full_fetch && cleaned_md.chars().count() >= 600 {
+                    1_i64
+                } else {
+                    0_i64
+                };
+                let md_opt = if cleaned_md.trim().is_empty() {
+                    None
+                } else {
+                    Some(cleaned_md)
+                };
+                (Some(cleaned_html), md_opt, mark_full)
             } else {
-                (item.content.clone(), None, 0_i64)
+                (None, None, 0_i64)
             };
 
             tx.execute(

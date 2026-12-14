@@ -3,7 +3,7 @@ use crate::cleaner::clean_url;
 use crate::db::{ItemFilter, SynapseDb};
 use crate::extractor::extract_from_html;
 use crate::feed_parser::{discover_feed_url_from_html, parse_feed_bytes};
-use crate::ssrf::{safe_fetch, validate_safe_url};
+use crate::ssrf::{safe_fetch, safe_fetch_article, validate_safe_url};
 use crate::sync::{is_youtube_feed, rewrite_legacy_feed_url, sync_all_feeds, SyncTelemetry};
 use axum::{
     body::Bytes,
@@ -549,7 +549,7 @@ async fn post_reading_list(
 
     // Auto-extract readable content when saving an external URL without pre-supplied HTML
     if full_html.is_none() && full_md.is_none() && body.source_feed_item_id.is_none() {
-        if let Ok(resp) = safe_fetch(&cleaned_url, None, 5, Duration::from_secs(8)).await {
+        if let Ok(resp) = safe_fetch_article(&cleaned_url, 5, Duration::from_secs(10)).await {
             if (200..300).contains(&resp.status) {
                 let html = String::from_utf8_lossy(&resp.body);
                 if let Some(ext) = extract_from_html(&html, Some(&resp.final_url)) {

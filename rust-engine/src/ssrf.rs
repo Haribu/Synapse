@@ -353,6 +353,87 @@ pub async fn safe_fetch(
     ))
 }
 
+fn browser_profile_headers(chrome: bool, target_url: &str) -> HeaderMap {
+    let mut h = HeaderMap::new();
+    let origin = Url::parse(target_url)
+        .ok()
+        .map(|u| format!("{}://{}", u.scheme(), u.host_str().unwrap_or("")))
+        .unwrap_or_else(|| "https://www.google.com".to_string());
+
+    if chrome {
+        h.insert(
+            USER_AGENT,
+            HeaderValue::from_static(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+            ),
+        );
+        h.insert(
+            reqwest::header::ACCEPT,
+            HeaderValue::from_static(
+                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            ),
+        );
+        h.insert(
+            reqwest::header::ACCEPT_LANGUAGE,
+            HeaderValue::from_static("en-US,en;q=0.9"),
+        );
+        h.insert(
+            reqwest::header::REFERER,
+            HeaderValue::from_static("https://www.google.com/"),
+        );
+        h.insert("sec-ch-ua", HeaderValue::from_static("\"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Google Chrome\";v=\"134\""));
+        h.insert("sec-ch-ua-mobile", HeaderValue::from_static("?0"));
+        h.insert("sec-ch-ua-platform", HeaderValue::from_static("\"macOS\""));
+        h.insert("sec-fetch-dest", HeaderValue::from_static("document"));
+        h.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
+        h.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        h.insert("upgrade-insecure-requests", HeaderValue::from_static("1"));
+    } else {
+        h.insert(
+            USER_AGENT,
+            HeaderValue::from_static(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:136.0) Gecko/20100101 Firefox/136.0",
+            ),
+        );
+        h.insert(
+            reqwest::header::ACCEPT,
+            HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+        );
+        h.insert(
+            reqwest::header::ACCEPT_LANGUAGE,
+            HeaderValue::from_static("en-US,en;q=0.5"),
+        );
+        if let Ok(hv) = HeaderValue::from_str(&format!("{origin}/")) {
+            h.insert(reqwest::header::REFERER, hv);
+        }
+        h.insert("sec-fetch-dest", HeaderValue::from_static("document"));
+        h.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
+        h.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        h.insert("upgrade-insecure-requests", HeaderValue::from_static("1"));
+    }
+    h
+}
+
+/// Fetches a web article using realistic browser headers (Chrome macOS -> Firefox macOS fallback on 403/429/503),
+/// while preserving full SSRF DNS-pinning and the 10 MiB response cap.
+pub async fn safe_fetch_article(
+    target_url: &str,
+    max_redirects: usize,
+    timeout: Duration,
+) -> Result<SafeFetchResponse, SsrfError> {
+    let chrome_headers = browser_profile_headers(true, target_url);
+    let first = safe_fetch(target_url, Some(chrome_headers), max_redirects, timeout).await?;
+    if matches!(first.status, 403 | 429 | 503) {
+        let ff_headers = browser_profile_headers(false, target_url);
+        if let Ok(second) = safe_fetch(target_url, Some(ff_headers), max_redirects, timeout).await {
+            if (200..300).contains(&second.status) {
+                return Ok(second);
+            }
+        }
+    }
+    Ok(first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -189,9 +189,12 @@ fn should_skip_element(el: &scraper::node::Element) -> bool {
             return true;
         }
     }
+    if matches!(tag, "article" | "main") {
+        return false;
+    }
     for attr_name in ["class", "id"] {
         if let Some(val) = el.attr(attr_name) {
-            for tok in val.split(|c: char| c.is_whitespace() || c == '_') {
+            for tok in val.split_whitespace() {
                 let lower = tok.to_ascii_lowercase();
                 if is_boilerplate_token(&lower) {
                     return true;
@@ -266,8 +269,8 @@ fn score_element(el: &ElementRef<'_>) -> i64 {
     }
 
     let mut score: i64 = match tag {
-        "article" => 110,
-        "main" => 70,
+        "article" => 90,
+        "main" => 65,
         "section" => 15,
         "body" => -150,
         _ => 0,
@@ -281,17 +284,25 @@ fn score_element(el: &ElementRef<'_>) -> i64 {
         "article-content",
         "story-body",
         "post-body",
+        "available-content",
+        "body-content",
         "prose",
         "markdown",
-        "article",
-        "story",
     ] {
         if class_id.contains(pos) {
-            score += 55;
+            score += 130;
         }
     }
+    if el
+        .value()
+        .attr("itemprop")
+        .map(|v| v.eq_ignore_ascii_case("articlebody"))
+        .unwrap_or(false)
+    {
+        score += 140;
+    }
     if el.value().attr("id").map(|v| v.eq_ignore_ascii_case("body")).unwrap_or(false) {
-        score += 90;
+        score += 135;
     }
     for neg in ["sidebar", "comment", "footer", "nav", "menu", "cookie", "banner", "promo", "related", "masthead"] {
         if class_id.contains(neg) {
@@ -315,6 +326,11 @@ fn score_element(el: &ElementRef<'_>) -> i64 {
 
     score += (p_chars / 25) as i64;
     score += (total_text_len / 60) as i64;
+
+    // Prevent short teaser cards (<article> with 1-2 sentences) from outscoring the full article body
+    if total_text_len < 200 {
+        score -= 140;
+    }
 
     let link_density_pct = (link_text_len * 100) / total_text_len;
     if link_density_pct > 40 {
@@ -620,7 +636,7 @@ pub fn extract_from_html(raw_html: &str, page_url: Option<&str>) -> Option<Extra
     });
 
     let candidate_sel = Selector::parse(
-        "article, main, [role=\"main\"], #body, .article_body, .post-content, .article-body, .entry-content, .article-content, .story-body, div, section, body",
+        "article, main, [role=\"main\"], [itemprop=\"articleBody\"], #body, .article_body, .post-content, .article-body, .entry-content, .article-content, .story-body, .available-content, .post-body, div, section, body",
     )
     .unwrap();
 

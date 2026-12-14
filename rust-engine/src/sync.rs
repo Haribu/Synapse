@@ -2,7 +2,7 @@ use crate::db::SynapseDb;
 use crate::extractor::extract_from_html;
 use crate::feed_parser::{classify_http_feed_response, FeedFetchOutcome};
 use crate::logger::write_log;
-use crate::ssrf::safe_fetch;
+use crate::ssrf::{safe_fetch, safe_fetch_article};
 use chrono::Utc;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, IF_MODIFIED_SINCE, IF_NONE_MATCH};
 use serde::{Deserialize, Serialize};
@@ -201,6 +201,9 @@ pub async fn sync_single_feed(db: SynapseDb, feed_id: String) -> SyncFeedResult 
     ) {
         FeedFetchOutcome::NotModified => {
             let _ = db.update_feed_sync_state(&feed.id, etag.as_deref(), last_mod.as_deref(), None, false);
+            if feed.auto_full_fetch {
+                hydrate_pending_items_for_feed(&db, &feed.id, 10).await;
+            }
             SyncFeedResult {
                 feed_id,
                 title: feed.title,
@@ -238,31 +241,7 @@ pub async fn sync_single_feed(db: SynapseDb, feed_id: String) -> SyncFeedResult 
             }
         }
         FeedFetchOutcome::Ok(parsed) => {
-            let mut hydrated: HashMap<String, (String, String)> = HashMap::new();
-            if feed.auto_full_fetch {
-                for item in parsed.items.iter().take(5) {
-                    if let Ok(art_resp) =
-                        safe_fetch(&item.url, None, 5, Duration::from_secs(10)).await
-                    {
-                        if (200..300).contains(&art_resp.status) {
-                            let html = String::from_utf8_lossy(&art_resp.body);
-                            if let Some(ext) = extract_from_html(&html, Some(&art_resp.final_url)) {
-                                hydrated.insert(
-                                    item.guid.clone(),
-                                    (ext.content_html, ext.content_markdown),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-
-            let hyd_ref = if hydrated.is_empty() {
-                None
-            } else {
-                Some(&hydrated)
-            };
-            let inserted = match db.ingest_parsed_items(&feed.id, &parsed.items, hyd_ref) {
+            let inserted = match db.ingest_parsed_items(&feed.id, &parsed.items, None) {
                 Ok(n) => n,
                 Err(e) => {
                     let msg = format!("DB ingest failed: {e}");
@@ -286,6 +265,11 @@ pub async fn sync_single_feed(db: SynapseDb, feed_id: String) -> SyncFeedResult 
                     };
                 }
             };
+
+            if feed.auto_full_fetch {
+                hydrate_pending_items_for_feed(&db, &feed.id, 15).await;
+            }
+
             let _ = db.update_feed_sync_state(
                 &feed.id,
                 etag.as_deref(),
@@ -327,6 +311,61 @@ pub async fn sync_single_feed(db: SynapseDb, feed_id: String) -> SyncFeedResult 
                 new_items_count: 0,
                 duration_ms: started.elapsed().as_millis() as u64,
                 error: Some(err),
+            }
+        }
+    }
+}
+
+/// Concurrently hydrates up to `limit` unhydrated articles (`is_full_fetched = 0`) for an
+/// `auto_full_fetch` feed using browser-profile headers (Chrome -> Firefox fallback).
+async fn hydrate_pending_items_for_feed(db: &SynapseDb, feed_id: &str, limit: usize) {
+    let targets: Vec<(String, String)> = {
+        let Ok(conn) = db.lock_conn() else {
+            return;
+        };
+        conn.prepare(
+            "SELECT id, url FROM feed_items WHERE feed_id = ?1 AND is_full_fetched = 0 AND (media_type != 'video' OR media_type IS NULL) ORDER BY published_at DESC LIMIT ?2",
+        )
+        .and_then(|mut s| {
+            let m = s.query_map(rusqlite::params![feed_id, limit as i64], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            Ok(m.filter_map(Result::ok).collect())
+        })
+        .unwrap_or_default()
+    };
+
+    if targets.is_empty() {
+        return;
+    }
+
+    let sem = Arc::new(Semaphore::new(4));
+    let mut join_set = tokio::task::JoinSet::new();
+    for (item_id, url) in targets {
+        let permit_sem = sem.clone();
+        join_set.spawn(async move {
+            let Ok(_permit) = permit_sem.acquire_owned().await else {
+                return (item_id, None);
+            };
+            let extracted = match safe_fetch_article(&url, 5, Duration::from_secs(12)).await {
+                Ok(resp) if (200..300).contains(&resp.status) => {
+                    let html = String::from_utf8_lossy(&resp.body);
+                    extract_from_html(&html, Some(&resp.final_url))
+                        .filter(|e| e.content_markdown.chars().count() >= 120)
+                }
+                _ => None,
+            };
+            (item_id, extracted)
+        });
+    }
+
+    while let Some(res) = join_set.join_next().await {
+        if let Ok((item_id, Some(ext))) = res {
+            if let Ok(conn) = db.lock_conn() {
+                let _ = conn.execute(
+                    "UPDATE feed_items SET full_content_html = ?1, full_content_markdown = ?2, is_full_fetched = 1 WHERE id = ?3",
+                    rusqlite::params![ext.content_html, ext.content_markdown, item_id],
+                );
             }
         }
     }
