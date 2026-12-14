@@ -1,3 +1,4 @@
+use crate::auth::auth_and_security_middleware;
 use crate::db::{ItemFilter, SynapseDb};
 use crate::extractor::extract_from_html;
 use crate::feed_parser::parse_feed_bytes;
@@ -6,6 +7,7 @@ use crate::sync::{sync_all_feeds, SyncTelemetry};
 use axum::{
     extract::{Query, State},
     http::StatusCode,
+    middleware,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -13,10 +15,12 @@ use axum::{
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 use tower_http::cors::CorsLayer;
+use tower_http::services::{ServeDir, ServeFile};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -93,7 +97,11 @@ pub struct ExtractRequest {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    Router::new()
+    build_router_with_static(state, None)
+}
+
+pub fn build_router_with_static(state: AppState, static_dir: Option<&str>) -> Router {
+    let mut router = Router::new()
         .route("/api/health", get(get_health))
         .route("/api/feeds", get(get_feeds).post(post_feeds))
         .route("/api/feeds/sync", post(post_feeds_sync))
@@ -109,8 +117,17 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/extract", post(post_extract))
         .merge(crate::routes_extra::extra_routes())
         .merge(crate::routes_feeds_items::feeds_items_routes())
+        .with_state(state);
+
+    if let Some(dir) = static_dir.filter(|d| !d.trim().is_empty() && Path::new(d).exists()) {
+        let index_path = Path::new(dir).join("index.html");
+        let serve = ServeDir::new(dir).fallback(ServeFile::new(index_path));
+        router = router.fallback_service(serve);
+    }
+
+    router
+        .layer(middleware::from_fn(auth_and_security_middleware))
         .layer(CorsLayer::permissive())
-        .with_state(state)
 }
 
 async fn get_health(State(state): State<AppState>) -> Response {
@@ -634,5 +651,46 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stats_res["stats"]["totalItems"], 1);
+    }
+
+    #[tokio::test]
+    async fn serves_static_spa_fallback_and_security_headers() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("synapse-static-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        std::fs::write(
+            tmp_dir.join("index.html"),
+            "<!doctype html><html><body>Synapse SPA</body></html>",
+        )
+        .unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+
+        let state = AppState {
+            db: SynapseDb::open_in_memory().unwrap(),
+            started_at: Instant::now(),
+            version: "0.1.0".to_string(),
+            sync_telemetry: Arc::new(RwLock::new(None)),
+        };
+
+        let app = build_router_with_static(state, Some(tmp_dir.to_str().unwrap()));
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = reqwest::Client::new();
+
+        let root = client.get(format!("{base}/")).send().await.unwrap();
+        assert_eq!(root.status(), StatusCode::OK);
+        assert_eq!(root.headers().get("x-frame-options").unwrap(), "SAMEORIGIN");
+        assert!(root.text().await.unwrap().contains("Synapse SPA"));
+
+        let spa_route = client.get(format!("{base}/reader/abc")).send().await.unwrap();
+        assert_eq!(spa_route.status(), StatusCode::OK);
+        assert!(spa_route.text().await.unwrap().contains("Synapse SPA"));
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

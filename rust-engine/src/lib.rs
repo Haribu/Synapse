@@ -1,4 +1,5 @@
 pub mod api;
+pub mod auth;
 pub mod backup;
 pub mod bench;
 pub mod cleaner;

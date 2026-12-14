@@ -1,7 +1,7 @@
 use std::env;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use synapse_rs::api::{build_router, AppState};
+use synapse_rs::api::{build_router_with_static, AppState};
 use synapse_rs::bench::run_benchmark;
 use synapse_rs::db::SynapseDb;
 use synapse_rs::sync::sync_all_feeds;
@@ -13,7 +13,8 @@ fn print_help() {
         "synapse-rs — Native Zero-JSDOM Rust Engine for Synapse RSS++
 
 Usage:
-  synapse-rs serve [--db <path>] [--port <port>] [--sync-interval-secs <secs>]
+  synapse-rs serve [--db <path>] [--port <port>] [--static-dir <dir>] [--sync-interval-secs <secs>]
+  synapse-rs healthcheck [--url <url>]
   synapse-rs bench [--iterations <n>]
 "
     );
@@ -45,9 +46,38 @@ async fn main() {
             let report = run_benchmark(iters);
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
         }
+        "healthcheck" => {
+            let mut url = env::var("SYNAPSE_HEALTH_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:3000/api/health".to_string());
+            let mut i = 1;
+            while i < args.len() {
+                if args[i] == "--url" && i + 1 < args.len() {
+                    url = args[i + 1].clone();
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .expect("Failed to build HTTP client");
+            match client.get(&url).send().await {
+                Ok(resp) if resp.status().is_success() => std::process::exit(0),
+                Ok(resp) => {
+                    eprintln!("[synapse-rs] Healthcheck failed: HTTP {}", resp.status());
+                    std::process::exit(1);
+                }
+                Err(e) => {
+                    eprintln!("[synapse-rs] Healthcheck error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         "serve" => {
             let mut db_path =
                 env::var("SYNAPSE_DB_PATH").unwrap_or_else(|_| "./data/synapse.db".to_string());
+            let mut static_dir = env::var("SYNAPSE_STATIC_DIR").ok();
             let mut port: u16 = env::var("SYNAPSE_PORT")
                 .ok()
                 .and_then(|p| p.parse().ok())
@@ -59,6 +89,10 @@ async fn main() {
                 match args[i].as_str() {
                     "--db" if i + 1 < args.len() => {
                         db_path = args[i + 1].clone();
+                        i += 2;
+                    }
+                    "--static-dir" if i + 1 < args.len() => {
+                        static_dir = Some(args[i + 1].clone());
                         i += 2;
                     }
                     "--port" if i + 1 < args.len() => {
@@ -113,12 +147,15 @@ async fn main() {
                 sync_telemetry: telemetry,
             };
 
-            let app = build_router(state);
+            let app = build_router_with_static(state, static_dir.as_deref());
             let bind_addr = format!("0.0.0.0:{port}");
             let listener = TcpListener::bind(&bind_addr)
                 .await
                 .expect("Failed to bind TCP listener");
-            eprintln!("[synapse-rs] Listening on http://{bind_addr} (db={db_path})");
+            eprintln!(
+                "[synapse-rs] Listening on http://{bind_addr} (db={db_path}, static={})",
+                static_dir.as_deref().unwrap_or("none")
+            );
             axum::serve(listener, app).await.expect("Server error");
         }
         other => {

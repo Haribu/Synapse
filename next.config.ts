@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
+const isStaticExport = process.env.SYNAPSE_STATIC_EXPORT === "true";
+
 const nextConfig: NextConfig = {
-  output: "standalone",
+  output: isStaticExport ? "export" : "standalone",
   reactStrictMode: true,
   serverExternalPackages: ["better-sqlite3", "isomorphic-dompurify", "jsdom"],
   typescript: {
@@ -11,6 +13,7 @@ const nextConfig: NextConfig = {
     ignoreDuringBuilds: true,
   },
   images: {
+    unoptimized: isStaticExport,
     remotePatterns: [
       {
         protocol: "https",

@@ -1,0 +1,53 @@
+# ==============================================================================
+# Synapse — Unified Single-Container Rust + Static SPA Distroless Image
+# Target footprint: ~35 MB image, ~18 MiB live RSS (vs ~330 MiB Node + JSDOM)
+# ==============================================================================
+
+# Stage 1: Build static React SPA into /ui/out
+FROM oven/bun:1-slim AS ui-builder
+WORKDIR /ui
+
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+
+COPY next.config.ts tsconfig.json ./
+COPY postcss.config* tailwind.config* ./
+COPY public ./public
+COPY src ./src
+COPY scripts/build-static-ui.ts ./scripts/build-static-ui.ts
+
+RUN bun scripts/build-static-ui.ts
+
+# Stage 2: Build native stripped synapse-rs binary
+FROM rust:1-bookworm AS rust-builder
+WORKDIR /build
+
+COPY rust-engine/Cargo.toml rust-engine/Cargo.lock* ./
+RUN mkdir -p src && \
+    echo 'pub fn placeholder() {}' > src/lib.rs && \
+    echo 'fn main() {}' > src/main.rs && \
+    cargo build --release && \
+    rm -rf src
+
+COPY rust-engine/src ./src
+RUN touch src/lib.rs src/main.rs && cargo build --release
+
+# Stage 3: Minimal Distroless nonroot runtime
+FROM gcr.io/distroless/cc-debian12:nonroot
+WORKDIR /app
+
+COPY --from=rust-builder /build/target/release/synapse-rs /app/synapse-rs
+COPY --from=ui-builder /ui/out /app/static
+
+ENV RUST_LOG=info
+ENV SYNAPSE_DB_PATH=/app/data/synapse.db
+ENV SYNAPSE_BACKUP_DIR=/app/backups
+ENV SYNAPSE_STATIC_DIR=/app/static
+ENV SYNAPSE_PORT=3000
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=15s --timeout=10s --start-period=15s --retries=5 \
+  CMD ["/app/synapse-rs", "healthcheck"]
+
+ENTRYPOINT ["/app/synapse-rs", "serve"]
