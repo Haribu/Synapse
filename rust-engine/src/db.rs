@@ -386,6 +386,7 @@ impl SynapseDb {
             );
             CREATE INDEX IF NOT EXISTS reading_sessions_timestamp_idx ON reading_sessions(timestamp);
             CREATE INDEX IF NOT EXISTS reading_sessions_action_idx ON reading_sessions(action);
+            CREATE INDEX IF NOT EXISTS reading_sessions_action_ts_idx ON reading_sessions(action, timestamp DESC);
             CREATE INDEX IF NOT EXISTS reading_sessions_feed_id_idx ON reading_sessions(feed_id);
 
             CREATE TABLE IF NOT EXISTS feedback (

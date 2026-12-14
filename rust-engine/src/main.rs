@@ -133,6 +133,7 @@ async fn main() {
                 });
             }
 
+            let shutdown_db = db.clone();
             let state = AppState {
                 db,
                 started_at: Instant::now(),
@@ -149,12 +150,49 @@ async fn main() {
                 "[synapse-rs] Listening on http://{bind_addr} (db={db_path}, static={})",
                 static_dir.as_deref().unwrap_or("none")
             );
-            axum::serve(listener, app).await.expect("Server error");
+            axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+                .expect("Server error");
+
+            if let Ok(conn) = shutdown_db.lock_conn() {
+                let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            }
+            eprintln!("[synapse-rs] Graceful shutdown complete.");
         }
         other => {
             eprintln!("Unknown subcommand '{other}'.");
             print_help();
             std::process::exit(1);
+        }
+    }
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {
+            eprintln!("[synapse-rs] Received SIGINT, draining in-flight requests...");
+        }
+        _ = terminate => {
+            eprintln!("[synapse-rs] Received SIGTERM, draining in-flight requests...");
         }
     }
 }

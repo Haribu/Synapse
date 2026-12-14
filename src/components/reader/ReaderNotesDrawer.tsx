@@ -148,9 +148,10 @@ export function ReaderNotesDrawer({
           <button
             onClick={onSaveObsidian}
             disabled={syncingObsidian}
-            className="px-4 py-2 text-xs font-bold bg-purple-600 hover:bg-purple-500 text-white rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-1.5"
+            aria-busy={syncingObsidian}
+            className="px-4 py-2 text-xs font-bold bg-purple-600 hover:bg-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-1.5"
           >
-            <FolderPlus className="w-4 h-4" />
+            <FolderPlus className={`w-4 h-4 ${syncingObsidian ? "animate-pulse" : ""}`} />
             <span>{syncingObsidian ? "Exporting..." : "Export to Obsidian"}</span>
           </button>
         </div>

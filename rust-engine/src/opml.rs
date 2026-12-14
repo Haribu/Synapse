@@ -60,17 +60,27 @@ pub fn parse_opml(opml_xml: &str) -> Vec<ParsedFeedOutline> {
                     .cloned()
                     .unwrap_or_else(|| "General".to_string());
 
-                if let Some(url) = xml_url.filter(|u| !u.trim().is_empty()) {
+                if let Some(url) = xml_url
+                    .as_ref()
+                    .map(|u| u.trim().to_string())
+                    .filter(|u| !u.is_empty() && crate::ssrf::validate_safe_url(u).is_ok())
+                {
                     let resolved_title = title_attr
                         .or(text_attr)
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or_else(|| "Untitled Feed".to_string());
+                    let safe_html_url = html_url
+                        .map(|u| u.trim().to_string())
+                        .filter(|u| !u.is_empty() && crate::ssrf::validate_safe_url(u).is_ok());
                     results.push(ParsedFeedOutline {
                         title: resolved_title,
                         xml_url: url,
-                        html_url: html_url.filter(|u| !u.trim().is_empty()),
+                        html_url: safe_html_url,
                         category: current_cat,
                     });
+                    outline_pushed_category.push(false);
+                } else if xml_url.as_deref().map(|u| !u.trim().is_empty()).unwrap_or(false) {
+                    // Unsafe/blocked xmlUrl — skip feed without pushing a category
                     outline_pushed_category.push(false);
                 } else {
                     let sub_cat = text_attr
@@ -83,7 +93,11 @@ pub fn parse_opml(opml_xml: &str) -> Vec<ParsedFeedOutline> {
             }
             Ok(Event::Empty(ref e)) if e.name().as_ref().eq_ignore_ascii_case(b"outline") => {
                 let (title_attr, text_attr, xml_url, html_url) = extract_outline_attrs(e);
-                if let Some(url) = xml_url.filter(|u| !u.trim().is_empty()) {
+                if let Some(url) = xml_url
+                    .as_ref()
+                    .map(|u| u.trim().to_string())
+                    .filter(|u| !u.is_empty() && crate::ssrf::validate_safe_url(u).is_ok())
+                {
                     let resolved_title = title_attr
                         .or(text_attr)
                         .filter(|s| !s.trim().is_empty())
@@ -92,10 +106,13 @@ pub fn parse_opml(opml_xml: &str) -> Vec<ParsedFeedOutline> {
                         .last()
                         .cloned()
                         .unwrap_or_else(|| "General".to_string());
+                    let safe_html_url = html_url
+                        .map(|u| u.trim().to_string())
+                        .filter(|u| !u.is_empty() && crate::ssrf::validate_safe_url(u).is_ok());
                     results.push(ParsedFeedOutline {
                         title: resolved_title,
                         xml_url: url,
-                        html_url: html_url.filter(|u| !u.trim().is_empty()),
+                        html_url: safe_html_url,
                         category: current_cat,
                     });
                 }
@@ -260,5 +277,24 @@ mod tests {
         assert_eq!(reparsed[0].category, "AI");
         assert_eq!(reparsed[1].title, "Security Weekly");
         assert_eq!(reparsed[1].category, "Security");
+    }
+
+    #[test]
+    fn rejects_ssrf_and_unsafe_urls_in_opml() {
+        let opml = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <opml version="2.0">
+          <body>
+            <outline text="Safe Feed" xmlUrl="https://safe.example.com/feed.xml" htmlUrl="https://safe.example.com" />
+            <outline text="Localhost SSRF" xmlUrl="http://127.0.0.1:8080/admin" />
+            <outline text="Metadata SSRF" xmlUrl="http://169.254.169.254/latest/meta-data/" />
+            <outline text="Bad Scheme" xmlUrl="javascript:alert(1)" />
+            <outline text="File Scheme" xmlUrl="file:///etc/passwd" />
+          </body>
+        </opml>"#;
+
+        let parsed = parse_opml(opml);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].title, "Safe Feed");
+        assert_eq!(parsed[0].xml_url, "https://safe.example.com/feed.xml");
     }
 }

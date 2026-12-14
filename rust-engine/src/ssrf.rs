@@ -6,6 +6,9 @@ use thiserror::Error;
 use tokio::net::lookup_host;
 use url::Url;
 
+pub const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024; // 10 MiB hard cap per fetch
+pub const DNS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SsrfError {
     #[error("Invalid URL format: {0}")]
@@ -20,6 +23,8 @@ pub enum SsrfError {
     DnsFailed(String, String),
     #[error("Too many redirects (>{0}) while fetching '{1}'")]
     TooManyRedirects(usize, String),
+    #[error("Response exceeded {0} byte safety limit")]
+    ResponseTooLarge(usize),
     #[error("HTTP transport error: {0}")]
     HttpError(String),
 }
@@ -215,10 +220,19 @@ pub async fn resolve_and_validate_dns(url: &Url) -> Result<Vec<SocketAddr>, Ssrf
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
 
-    let addrs: Vec<SocketAddr> = lookup_host((clean_host, port))
-        .await
-        .map_err(|e| SsrfError::DnsFailed(clean_host.to_string(), e.to_string()))?
-        .collect();
+    let addrs: Vec<SocketAddr> = tokio::time::timeout(
+        DNS_LOOKUP_TIMEOUT,
+        lookup_host((clean_host, port)),
+    )
+    .await
+    .map_err(|_| {
+        SsrfError::DnsFailed(
+            clean_host.to_string(),
+            format!("DNS lookup timed out after {}s", DNS_LOOKUP_TIMEOUT.as_secs()),
+        )
+    })?
+    .map_err(|e| SsrfError::DnsFailed(clean_host.to_string(), e.to_string()))?
+    .collect();
 
     if addrs.is_empty() {
         return Err(SsrfError::DnsFailed(
@@ -307,11 +321,23 @@ pub async fn safe_fetch(
         }
 
         let resp_headers = resp.headers().clone();
-        let body = resp
-            .bytes()
+        if let Some(cl) = resp.content_length() {
+            if cl as usize > MAX_RESPONSE_BYTES {
+                return Err(SsrfError::ResponseTooLarge(MAX_RESPONSE_BYTES));
+            }
+        }
+        let mut resp = resp;
+        let mut body = Vec::new();
+        while let Some(chunk) = resp
+            .chunk()
             .await
             .map_err(|e| SsrfError::HttpError(e.to_string()))?
-            .to_vec();
+        {
+            if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+                return Err(SsrfError::ResponseTooLarge(MAX_RESPONSE_BYTES));
+            }
+            body.extend_from_slice(&chunk);
+        }
 
         return Ok(SafeFetchResponse {
             final_url: safe_url.to_string(),
