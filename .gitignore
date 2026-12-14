@@ -42,6 +42,9 @@ backups/
 ISA.md
 GEMINI.md
 *.tsbuildinfo
+# Rust build artifacts
+rust-engine/target/
+
 .DS_Store
 **/.DS_Store
 
