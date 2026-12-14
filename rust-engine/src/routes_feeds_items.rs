@@ -1135,17 +1135,41 @@ async fn post_batch_hydrate(
     let mut hydrated = 0usize;
     let mut failed = 0usize;
 
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+    let mut join_set = tokio::task::JoinSet::new();
+
     for (id, url) in targets {
-        match safe_fetch(&url, None, 5, Duration::from_secs(12)).await {
-            Ok(resp) if (200..300).contains(&resp.status) => {
-                let html = String::from_utf8_lossy(&resp.body);
-                if let Some(ext) = extract_from_html(&html, Some(&resp.final_url)) {
-                    if let Ok(conn) = state.db.lock_conn() {
-                        let _ = conn.execute(
+        let permit_sem = sem.clone();
+        join_set.spawn(async move {
+            let _permit = match permit_sem.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => return (id, None),
+            };
+            let extracted = match safe_fetch(&url, None, 5, Duration::from_secs(12)).await {
+                Ok(resp) if (200..300).contains(&resp.status) => {
+                    let html = String::from_utf8_lossy(&resp.body);
+                    extract_from_html(&html, Some(&resp.final_url))
+                }
+                _ => None,
+            };
+            (id, extracted)
+        });
+    }
+
+    while let Some(res) = join_set.join_next().await {
+        match res {
+            Ok((id, Some(ext))) => {
+                if let Ok(conn) = state.db.lock_conn() {
+                    if conn
+                        .execute(
                             "UPDATE feed_items SET full_content_html = ?1, full_content_markdown = ?2, is_full_fetched = 1 WHERE id = ?3",
                             params![ext.content_html, ext.content_markdown, id],
-                        );
+                        )
+                        .is_ok()
+                    {
                         hydrated += 1;
+                    } else {
+                        failed += 1;
                     }
                 } else {
                     failed += 1;

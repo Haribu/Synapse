@@ -325,7 +325,9 @@ export async function flushOfflineMutations(): Promise<number> {
     if (mutations.length === 0) return 0;
 
     let processed = 0;
-    for (const m of mutations) {
+    const CONCURRENCY = 4;
+
+    const replayOne = async (m: OfflineMutation & { id: number }) => {
       try {
         const body: Record<string, any> = { id: m.itemId };
 
@@ -347,15 +349,20 @@ export async function flushOfflineMutations(): Promise<number> {
           body: JSON.stringify(body),
         });
 
-        if (res.ok) {
-          // Delete mutation from queue
+        if (res.ok || res.status === 404) {
+          // Delete completed (or permanently missing 404) mutation from queue so it never wedges
           const delTx = db.transaction(["mutations"], "readwrite");
           delTx.objectStore("mutations").delete(m.id);
-          processed++;
+          if (res.ok) processed++;
         }
       } catch (err) {
         console.warn(`Failed to replay mutation ${m.id}`, err);
       }
+    };
+
+    for (let i = 0; i < mutations.length; i += CONCURRENCY) {
+      const batch = mutations.slice(i, i + CONCURRENCY);
+      await Promise.all(batch.map(replayOne));
     }
 
     return processed;

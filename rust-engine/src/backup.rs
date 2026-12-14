@@ -2,7 +2,17 @@ use crate::db::SynapseDb;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
+
+static BACKUP_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+struct BackupGuard;
+impl Drop for BackupGuard {
+    fn drop(&mut self) {
+        BACKUP_IN_PROGRESS.store(false, Ordering::SeqCst);
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -145,8 +155,12 @@ pub fn prune_old_backups(backup_dir: &Path, keep_count: usize) -> usize {
         if anchor_filename.as_deref() == Some(backup.filename.as_str()) {
             continue;
         }
-        if std::fs::remove_file(&backup.filepath).is_ok() {
-            deleted += 1;
+        match std::fs::remove_file(&backup.filepath) {
+            Ok(_) => deleted += 1,
+            Err(e) => eprintln!(
+                "[synapse-rs/backup] Failed to prune old backup '{}': {e}",
+                backup.filepath
+            ),
         }
     }
 
@@ -155,6 +169,21 @@ pub fn prune_old_backups(backup_dir: &Path, keep_count: usize) -> usize {
 
 pub fn create_database_backup(db: &SynapseDb, backup_dir: &Path) -> BackupResult {
     let start = Instant::now();
+    if BACKUP_IN_PROGRESS
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return BackupResult {
+            success: false,
+            filename: String::new(),
+            filepath: backup_dir.to_string_lossy().into_owned(),
+            size_bytes: 0,
+            duration_ms: start.elapsed().as_millis() as u64,
+            pruned_count: None,
+            error: Some("Another database backup is already in progress".to_string()),
+        };
+    }
+    let _guard = BackupGuard;
     if let Err(e) = std::fs::create_dir_all(backup_dir) {
         return BackupResult {
             success: false,

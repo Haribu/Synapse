@@ -495,7 +495,7 @@ fn render_node_to_md(node: NodeRef<'_, Node>, out: &mut String, inline_mode: boo
                     if !txt.is_empty() {
                         // Deduplicate exact repeated caption text (e.g. Ars Technica dual mobile/desktop caption divs)
                         let words: Vec<&str> = txt.split_whitespace().collect();
-                        let deduped = if words.len() >= 6 && words.len() % 2 == 0 {
+                        let deduped = if words.len() >= 6 && words.len().is_multiple_of(2) {
                             let half = words.len() / 2;
                             if words[..half] == words[half..] {
                                 words[..half].join(" ")

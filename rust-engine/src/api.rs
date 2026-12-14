@@ -1,9 +1,10 @@
 use crate::auth::auth_and_security_middleware;
+use crate::cleaner::clean_url;
 use crate::db::{ItemFilter, SynapseDb};
 use crate::extractor::extract_from_html;
-use crate::feed_parser::parse_feed_bytes;
+use crate::feed_parser::{discover_feed_url_from_html, parse_feed_bytes};
 use crate::ssrf::{safe_fetch, validate_safe_url};
-use crate::sync::{sync_all_feeds, SyncTelemetry};
+use crate::sync::{is_youtube_feed, rewrite_legacy_feed_url, sync_all_feeds, SyncTelemetry};
 use axum::{
     body::Bytes,
     extract::{Query, State},
@@ -214,7 +215,14 @@ async fn post_feeds(
         }
     }
 
-    if let Ok(Some(existing)) = state.db.find_feed_by_url(raw_url) {
+    let normalized_url = if raw_url.contains("synapse.local") {
+        raw_url.to_string()
+    } else {
+        rewrite_legacy_feed_url(raw_url)
+    };
+    let mut effective_url = normalized_url.clone();
+
+    if let Ok(Some(existing)) = state.db.find_feed_by_url(&effective_url) {
         return (
             StatusCode::CONFLICT,
             Json(json!({
@@ -228,11 +236,11 @@ async fn post_feeds(
     }
 
     let (resolved_title, resolved_site, parsed_items) = if let Some(ref xml) = body.raw_xml {
-        match parse_feed_bytes(xml.as_bytes(), Some(raw_url)) {
+        match parse_feed_bytes(xml.as_bytes(), Some(&effective_url)) {
             Ok(p) => (
                 body.title.clone().unwrap_or_else(|| {
                     if p.title.is_empty() {
-                        raw_url.to_string()
+                        effective_url.clone()
                     } else {
                         p.title
                     }
@@ -247,21 +255,80 @@ async fn post_feeds(
     } else if let Some(ref custom_title) = body.title {
         (custom_title.clone(), body.site_url.clone(), Vec::new())
     } else {
-        match safe_fetch(raw_url, None, 5, Duration::from_secs(12)).await {
+        match safe_fetch(&effective_url, None, 5, Duration::from_secs(12)).await {
             Ok(resp) if (200..300).contains(&resp.status) => {
                 match parse_feed_bytes(&resp.body, Some(&resp.final_url)) {
                     Ok(p) => (
                         if p.title.is_empty() {
-                            raw_url.to_string()
+                            effective_url.clone()
                         } else {
                             p.title
                         },
                         p.site_url,
                         p.items,
                     ),
-                    Err(e) => {
-                        return (StatusCode::BAD_REQUEST, Json(json!({ "error": e })))
-                            .into_response()
+                    Err(first_err) => {
+                        // Auto-discover <link rel="alternate" type="application/rss+xml|atom+xml"> from HTML homepages
+                        let html = String::from_utf8_lossy(&resp.body);
+                        if let Some(discovered) = discover_feed_url_from_html(&html, &resp.final_url) {
+                            let discovered_norm = rewrite_legacy_feed_url(&discovered);
+                            if let Ok(Some(existing)) = state.db.find_feed_by_url(&discovered_norm) {
+                                return (
+                                    StatusCode::CONFLICT,
+                                    Json(json!({
+                                        "error": format!("This feed is already subscribed as \"{}\".", existing.title),
+                                        "collision": true,
+                                        "existingFeed": existing,
+                                        "feedId": existing.id,
+                                    })),
+                                )
+                                    .into_response();
+                            }
+                            if let Ok(feed_resp) =
+                                safe_fetch(&discovered_norm, None, 5, Duration::from_secs(12)).await
+                            {
+                                if (200..300).contains(&feed_resp.status) {
+                                    if let Ok(p) =
+                                        parse_feed_bytes(&feed_resp.body, Some(&feed_resp.final_url))
+                                    {
+                                        effective_url = discovered_norm;
+                                        (
+                                            if p.title.is_empty() {
+                                                effective_url.clone()
+                                            } else {
+                                                p.title
+                                            },
+                                            p.site_url.or_else(|| Some(resp.final_url.clone())),
+                                            p.items,
+                                        )
+                                    } else {
+                                        return (
+                                            StatusCode::BAD_REQUEST,
+                                            Json(json!({ "error": first_err })),
+                                        )
+                                            .into_response();
+                                    }
+                                } else {
+                                    return (
+                                        StatusCode::BAD_GATEWAY,
+                                        Json(json!({ "error": format!("Discovered feed returned HTTP {}", feed_resp.status) })),
+                                    )
+                                        .into_response();
+                                }
+                            } else {
+                                return (
+                                    StatusCode::BAD_REQUEST,
+                                    Json(json!({ "error": first_err })),
+                                )
+                                    .into_response();
+                            }
+                        } else {
+                            return (
+                                StatusCode::BAD_REQUEST,
+                                Json(json!({ "error": first_err })),
+                            )
+                                .into_response();
+                        }
                     }
                 }
             }
@@ -285,13 +352,18 @@ async fn post_feeds(
     let category = body.category.as_deref().unwrap_or("General");
     let editorial = body.editorial_type.as_deref().unwrap_or("independent");
     let auto_full = body.auto_full_fetch.unwrap_or(false);
+    let feed_type = if is_youtube_feed("rss", &effective_url) {
+        "youtube"
+    } else {
+        "rss"
+    };
 
     match state.db.insert_feed(
         &resolved_title,
-        raw_url,
+        &effective_url,
         resolved_site.as_deref(),
         category,
-        "rss",
+        feed_type,
         editorial,
         auto_full,
         false,
@@ -449,21 +521,56 @@ async fn post_reading_list(
     State(state): State<AppState>,
     Json(body): Json<UpsertReadingListRequest>,
 ) -> Response {
-    if body.url.trim().is_empty() {
+    let raw_url = body.url.trim();
+    if raw_url.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": "url is required" })),
         )
             .into_response();
     }
-    let title = body.title.as_deref().unwrap_or(&body.url);
+    if let Err(e) = validate_safe_url(raw_url) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response();
+    }
+
+    let cleaned_url = clean_url(raw_url);
+    let mut title = body
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut full_html = body.full_content_html.clone();
+    let mut full_md = body.full_content_markdown.clone();
+
+    // Auto-extract readable content when saving an external URL without pre-supplied HTML
+    if full_html.is_none() && full_md.is_none() && body.source_feed_item_id.is_none() {
+        if let Ok(resp) = safe_fetch(&cleaned_url, None, 5, Duration::from_secs(8)).await {
+            if (200..300).contains(&resp.status) {
+                let html = String::from_utf8_lossy(&resp.body);
+                if let Some(ext) = extract_from_html(&html, Some(&resp.final_url)) {
+                    if title.is_none() && !ext.title.trim().is_empty() {
+                        title = Some(ext.title);
+                    }
+                    full_html = Some(ext.content_html);
+                    full_md = Some(ext.content_markdown);
+                }
+            }
+        }
+    }
+
+    let final_title = title.as_deref().unwrap_or(&cleaned_url);
     match state.db.upsert_reading_list_item(
-        &body.url,
-        title,
+        &cleaned_url,
+        final_title,
         body.source_feed_item_id.as_deref(),
         body.source_context.as_deref(),
-        body.full_content_html.as_deref(),
-        body.full_content_markdown.as_deref(),
+        full_html.as_deref(),
+        full_md.as_deref(),
         body.is_work.unwrap_or(false),
     ) {
         Ok((item, existed)) => (
@@ -1068,6 +1175,46 @@ mod tests {
             .unwrap();
         assert_eq!(stats_get["stats"]["engagedItems"], 1);
         assert_eq!(stats_get["stats"]["totalEngagedSeconds"], 45);
+
+        // 7. v2.1 Hardening: Reading list blocks SSRF URLs and strips tracking params
+        let ssrf_rl = client
+            .post(format!("{base}/api/reading-list"))
+            .json(&json!({ "url": "http://169.254.169.254/latest/meta-data/" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ssrf_rl.status(), StatusCode::BAD_REQUEST);
+
+        let clean_rl: serde_json::Value = client
+            .post(format!("{base}/api/reading-list"))
+            .json(&json!({
+                "url": "https://example.com/clean-post?utm_source=twitter&id=42",
+                "title": "Clean Post",
+                "fullContentHtml": "<p>Clean body</p>"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(clean_rl["success"], true);
+        assert_eq!(clean_rl["item"]["url"], "https://example.com/clean-post?id=42");
+
+        // 8. v2.1 Hardening: YouTube feed normalization + feed_type = "youtube"
+        let yt_feed: serde_json::Value = client
+            .post(format!("{base}/api/feeds"))
+            .json(&json!({
+                "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890",
+                "title": "YouTube Tech Channel"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(yt_feed["feed"]["feedType"], "youtube");
 
         let _ = std::fs::remove_file(&tmp_db);
     }

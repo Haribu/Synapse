@@ -379,7 +379,7 @@ fn deduplicate_exact_halves(block: &str) -> String {
     }
     for start in 0..words.len() {
         let rem = words.len() - start;
-        if rem >= 10 && rem % 2 == 0 {
+        if rem >= 10 && rem.is_multiple_of(2) {
             let half = rem / 2;
             if words[start..start + half]
                 .iter()
@@ -425,18 +425,17 @@ pub fn deduplicate_consecutive_blocks(markdown: &str) -> String {
         if norm_single.len() >= 25
             && (norm_single.contains("credit:")
                 || (i + 1 < blocks.len() && normalize_block_key(&blocks[i + 1]).starts_with("credit:")))
+            && !seen_captions.insert(norm_single.clone())
         {
-            if !seen_captions.insert(norm_single.clone()) {
+            i += 1;
+            // Also skip its immediately following duplicate "Credit: ..." line(s)
+            if i < blocks.len() && normalize_block_key(&blocks[i]).starts_with("credit:") {
                 i += 1;
-                // Also skip its immediately following duplicate "Credit: ..." line(s)
-                if i < blocks.len() && normalize_block_key(&blocks[i]).starts_with("credit:") {
+                if i < blocks.len() && blocks[i].len() < 40 && !blocks[i].contains('.') {
                     i += 1;
-                    if i < blocks.len() && blocks[i].len() < 40 && !blocks[i].contains('.') {
-                        i += 1;
-                    }
                 }
-                continue;
             }
+            continue;
         }
 
         // Check if current block(s) repeat the immediately preceding block(s) (window 1..=3)
