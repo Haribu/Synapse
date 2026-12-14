@@ -108,6 +108,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/stats", get(get_stats))
         .route("/api/extract", post(post_extract))
         .merge(crate::routes_extra::extra_routes())
+        .merge(crate::routes_feeds_items::feeds_items_routes())
         .layer(CorsLayer::permissive())
         .with_state(state)
 }

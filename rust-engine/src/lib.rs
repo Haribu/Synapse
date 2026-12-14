@@ -8,5 +8,6 @@ pub mod feed_parser;
 pub mod logger;
 pub mod opml;
 pub mod routes_extra;
+pub mod routes_feeds_items;
 pub mod ssrf;
 pub mod sync;
