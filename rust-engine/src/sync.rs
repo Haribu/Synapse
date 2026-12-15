@@ -428,8 +428,13 @@ async fn sync_feeds_dual_pool(
         handles.push(tokio::spawn(async move {
             let _permit = sem_clone.acquire_owned().await.ok();
             let res = sync_single_feed(db_clone, fid).await;
-            if is_yt && res.status != "not_modified" {
-                tokio::time::sleep(Duration::from_millis(YOUTUBE_POLITE_DELAY_MS)).await;
+            if is_yt {
+                let delay = if res.status == "not_modified" {
+                    YOUTUBE_POLITE_DELAY_MS / 2
+                } else {
+                    YOUTUBE_POLITE_DELAY_MS
+                };
+                tokio::time::sleep(Duration::from_millis(delay)).await;
             }
             res
         }));

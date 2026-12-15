@@ -1997,6 +1997,119 @@ impl SynapseDb {
             })
         });
 
+        // Compute real Noise Reduction stats (sponsored + roundup + vendor)
+        let sponsored_count: i64 = conn
+            .query_row(
+                r#"SELECT count(*) FROM feed_items WHERE
+                    lower(title) LIKE '%(sponsored)%'
+                    OR lower(title) LIKE 'sponsored:%'
+                    OR lower(title) LIKE '%sponsored feature%'
+                    OR lower(title) LIKE '%partner content%'
+                    OR lower(title) LIKE '%paid post%'
+                    OR lower(coalesce(snippet, '')) LIKE '%sponsored feature%'
+                    OR lower(coalesce(snippet, '')) LIKE '%brought to you by%'"#,
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let roundup_count: i64 = conn
+            .query_row(
+                r#"SELECT count(*) FROM feed_items WHERE
+                    lower(title) LIKE '%weekly roundup%'
+                    OR lower(title) LIKE '%assorted links%'
+                    OR lower(title) LIKE '%link dump%'
+                    OR lower(title) LIKE '%daily digest%'
+                    OR lower(title) LIKE '%weekly digest%'
+                    OR lower(title) LIKE '%week in review%'
+                    OR lower(title) LIKE '%morning brief%'
+                    OR lower(title) LIKE '%friday links%'
+                    OR lower(title) LIKE '%sunday links%'"#,
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let total_suppressed = sponsored_count + roundup_count + vendor_count;
+
+        // Compute real Feed Signal vs. Noise Audit summary matching /api/feeds/audit
+        let ninety_days_ago = Utc::now().timestamp() - 90 * 86400;
+        let mut audit_recommended_count: i64 = 0;
+        let mut audit_loud_exhaustion_count: i64 = 0;
+        let mut audit_dormant_count: i64 = 0;
+        let mut audit_total_wasted_articles: i64 = 0;
+        let audit_duplicate_count: i64 = conn
+            .query_row(
+                r#"SELECT count(DISTINCT feed_id) FROM feed_items
+                   WHERE cluster_id IS NOT NULL AND cluster_id IN (
+                       SELECT cluster_id FROM feed_items
+                       WHERE cluster_id IS NOT NULL
+                       GROUP BY cluster_id HAVING count(DISTINCT feed_id) > 1
+                   )"#,
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+
+        if let Ok(mut stmt) = conn.prepare(
+            r#"
+            SELECT
+                coalesce(f.is_audit_whitelisted, 0),
+                coalesce(f.error_count, 0),
+                count(fi.id) AS total_articles,
+                count(CASE WHEN fi.published_at >= ?1 OR (fi.published_at IS NULL AND fi.created_at >= ?1) THEN 1 END) AS recent_articles,
+                count(CASE WHEN fi.is_read = 1 THEN 1 END) AS read_count,
+                count(CASE WHEN fi.is_engaged_read = 1 OR fi.read_duration_seconds >= 30 THEN 1 END) AS engaged_count,
+                count(CASE WHEN fi.is_starred = 1 THEN 1 END) AS starred_count,
+                coalesce(sum(fi.read_duration_seconds), 0) AS total_dwell_seconds
+            FROM feeds f
+            LEFT JOIN feed_items fi ON f.id = fi.feed_id
+            WHERE f.id != 'synapse-welcome'
+            GROUP BY f.id
+            "#,
+        ) {
+            if let Ok(rows) = stmt.query_map(params![ninety_days_ago], |r| {
+                Ok((
+                    r.get::<_, i64>(0)? != 0,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                ))
+            }) {
+                for (whitelisted, err_cnt, total_art, recent_art, read_cnt, engaged_cnt, starred_cnt, total_dwell) in rows.flatten() {
+                    if whitelisted || (recent_art < 15 && err_cnt < 10) {
+                        continue;
+                    }
+                    let low_eng_rate = if total_art > 0 { engaged_cnt as f64 / total_art as f64 } else { 0.0 };
+                    let zero_or_near_zero = engaged_cnt == 0 || (total_art >= 20 && low_eng_rate <= 0.07);
+                    let avg_dwell = if read_cnt > 0 { (total_dwell as f64 / read_cnt as f64).round() as i64 } else { 0 };
+                    let read_eng_rate = if read_cnt > 0 { engaged_cnt as f64 / read_cnt as f64 } else { 0.0 };
+
+                    let key = if recent_art >= 25 && zero_or_near_zero && starred_cnt == 0 {
+                        Some("loud_exhaustion")
+                    } else if recent_art >= 20 && read_cnt >= 15 && avg_dwell < 10 && read_eng_rate <= 0.08 && starred_cnt == 0 {
+                        Some("skim_only")
+                    } else if err_cnt >= 10 {
+                        Some("dormant_broken")
+                    } else {
+                        None
+                    };
+
+                    if let Some(k) = key {
+                        audit_recommended_count += 1;
+                        if k == "loud_exhaustion" {
+                            audit_loud_exhaustion_count += 1;
+                        } else if k == "dormant_broken" {
+                            audit_dormant_count += 1;
+                        }
+                        audit_total_wasted_articles += if recent_art > 0 { recent_art } else { total_art };
+                    }
+                }
+            }
+        }
+
         Ok(serde_json::json!({
             "summary": {
                 "totalArticles": base.total_items,
@@ -2053,21 +2166,21 @@ impl SynapseDb {
                 },
             },
             "noiseStats": {
-                "sponsoredCount": 0,
-                "roundupCount": 0,
+                "sponsoredCount": sponsored_count,
+                "roundupCount": roundup_count,
                 "vendorCount": vendor_count,
                 "readCount": base.triaged_items,
-                "totalSuppressed": 0,
+                "totalSuppressed": total_suppressed,
             },
             "feedAudit": {
                 "totalAudited": feeds_count,
-                "recommendedCount": 0,
-                "loudExhaustionCount": 0,
-                "duplicateCount": 0,
-                "dormantCount": 0,
+                "recommendedCount": audit_recommended_count,
+                "loudExhaustionCount": audit_loud_exhaustion_count,
+                "duplicateCount": audit_duplicate_count,
+                "dormantCount": audit_dormant_count,
                 "mutedCount": muted_count,
                 "whitelistedCount": whitelisted_count,
-                "totalWastedArticles": 0,
+                "totalWastedArticles": audit_total_wasted_articles,
             },
             "dailyVelocity": daily_velocity,
             "nerdStats": {

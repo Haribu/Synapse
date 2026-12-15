@@ -491,7 +491,84 @@ pub fn clean_article_markdown(raw_md: &str) -> String {
     let without_reg_ad = RE_REG_AD_PREFIX.replace_all(&stripped, "");
     let without_ars_ctrl = RE_ARS_STORY_SETTINGS.replace_all(&without_reg_ad, "");
     let collapsed = RE_EXCESS_NEWLINES.replace_all(without_ars_ctrl.trim(), "\n\n");
-    deduplicate_consecutive_blocks(&collapsed)
+    let without_front_matter = strip_leading_front_matter_noise(&collapsed);
+    deduplicate_consecutive_blocks(&without_front_matter)
+}
+
+/// Strips common leading site/newsletter chrome reported via Synapse Feedback:
+/// - Wix / doc-site leading "top of page" / "Search" lines
+/// - Repeated "DOWNLOAD THE FULL REPORT" CTA banners & report cover headers
+/// - Substack publication masthead + avatar + leading "(Sponsored)" blocks
+fn strip_leading_front_matter_noise(md: &str) -> String {
+    let mut blocks: Vec<&str> = md
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .collect();
+
+    // 1. Strip leading short navigation/CTA chrome blocks ("top of page", "Search", "DOWNLOAD THE FULL REPORT", avatar images)
+    while let Some(&first) = blocks.first() {
+        let lower = first.to_ascii_lowercase();
+        let is_nav_chrome = lower == "top of page"
+            || lower == "search"
+            || lower == "download the full report"
+            || (lower.contains("download the full report") && first.len() < 160)
+            || (lower.contains("'s avatar") && first.len() < 260)
+            || (lower.starts_with("cybersecurity monthly market review") && first.len() < 140)
+            || (lower.starts_with("# [") && lower.contains("newsletter](") && first.len() < 160)
+            || (lower.starts_with("[![") && lower.contains("newsletter") && first.len() < 320);
+        if is_nav_chrome {
+            blocks.remove(0);
+        } else {
+            break;
+        }
+    }
+
+    // 2. Strip leading Substack/newsletter "(Sponsored)" promo block if it appears in the first 6 blocks
+    if let Some(sp_idx) = blocks
+        .iter()
+        .take(6)
+        .position(|b| b.to_ascii_lowercase().contains("(sponsored)"))
+    {
+        // Drop from sp_idx through the next short CTA ("Read all ...", "Learn more", "Try ...") or up to 8 promo blocks
+        let mut end_idx = sp_idx + 1;
+        while end_idx < blocks.len() && end_idx <= sp_idx + 8 {
+            let b = blocks[end_idx];
+            let lower = b.to_ascii_lowercase();
+            // Stop before a real markdown heading or major section divider
+            if b.starts_with("# ") || b.starts_with("## ") || b == "---" {
+                break;
+            }
+            end_idx += 1;
+            if lower.starts_with("read all ")
+                || lower.starts_with("[read ")
+                || lower.starts_with("learn more")
+                || lower.starts_with("[learn more")
+                || lower.starts_with("try ")
+                || lower.starts_with("get started")
+            {
+                break;
+            }
+        }
+        blocks.drain(sp_idx..end_idx);
+    }
+
+    // 3. Drop any remaining standalone "DOWNLOAD THE FULL REPORT" CTA lines anywhere in the first 6 blocks
+    let mut cleaned = Vec::with_capacity(blocks.len());
+    for (idx, b) in blocks.into_iter().enumerate() {
+        let lower = b.to_ascii_lowercase();
+        if idx < 6
+            && (lower == "download the full report"
+                || (lower.contains("download the full report") && b.len() < 160)
+                || lower == "top of page"
+                || lower == "search")
+        {
+            continue;
+        }
+        cleaned.push(b);
+    }
+
+    cleaned.join("\n\n")
 }
 
 pub fn is_generic_title(title: &str) -> bool {
