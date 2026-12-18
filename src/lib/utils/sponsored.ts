@@ -45,8 +45,8 @@ export function isSponsoredContent(item?: {
   // 3. Snippet / Lead text patterns
   const snippetPatterns = [
     /^(?:sponsored|promoted|partner content|advertorial):?\s+/i,
-    /^(?:this (?:article|post|content) is sponsored by|sponsored by|presented by)\b/i,
-    /\bthis content was produced by .*? in partnership with\b/i,
+    /^(?:this (?:article|post|content) is sponsored by|sponsored by|presented by|brought to you by)\b/i,
+    /\bin partnership with\b/i,
     /\bpaid (?:partnership|promotion|sponsorship)\b/i,
     /\ba message from our sponsor\b/i,
     /\bpartner content\b/i,

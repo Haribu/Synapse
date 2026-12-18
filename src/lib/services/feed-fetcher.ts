@@ -3,6 +3,11 @@ import { cleanArticleTitle, decodeHtmlEntities } from "@/lib/utils/decode";
 import { cleanArticleHtml, cleanAuthor } from "@/lib/utils/clean-article";
 import { parseFeedPublishedDate } from "@/lib/utils/date-parser";
 import { validateSafeUrl } from "@/lib/utils/ssrf";
+import {
+  classifyHttpAccessStatus,
+  computeRetryAfterDelayMs,
+  discoverSafeCanonicalFeedUrls,
+} from "@/lib/services/feed-resilience";
 
 export function stripInlineCssAndScripts(raw: string): string {
   return raw
@@ -62,41 +67,27 @@ export interface ParsedFeedResult {
 }
 
 async function discoverFeedUrlFromHtml(html: string, baseUrl: string): Promise<string | null> {
-  // 1. Look for standard <link rel="alternate" type="application/rss+xml" href="..."> tags
-  const linkRegex = /<link\b[^>]*\brel=["'](?:alternate|service\.feed)["'][^>]*>/gi;
-  let match;
-  while ((match = linkRegex.exec(html)) !== null) {
-    const tag = match[0];
-    const typeMatch = tag.match(/\btype=["']([^"']+)["']/i);
-    const hrefMatch = tag.match(/\bhref=["']([^"']+)["']/i);
-    if (typeMatch && hrefMatch) {
-      const type = typeMatch[1].toLowerCase();
-      if (
-        type.includes("rss+xml") ||
-        type.includes("atom+xml") ||
-        type.includes("feed+json") ||
-        type.includes("xml")
-      ) {
-        try {
-          return new URL(hrefMatch[1], baseUrl).href;
-        } catch {
-          // ignore
-        }
-      }
-    }
+  // 1. Resolve <link rel="canonical"> + <link rel="alternate"> feeds with SSRF validation
+  const safeDiscovered = discoverSafeCanonicalFeedUrls(html, baseUrl);
+  if (safeDiscovered.feedUrls.length > 0) {
+    return safeDiscovered.feedUrls[0];
   }
+  const effectiveBase = safeDiscovered.canonicalUrl || baseUrl;
 
   // Check type first then rel
   const linkRegex2 =
     /<link\b[^>]*\btype=["'](?:application\/rss\+xml|application\/atom\+xml)["'][^>]*>/gi;
+  let match;
   while ((match = linkRegex2.exec(html)) !== null) {
     const tag = match[0];
     const hrefMatch = tag.match(/\bhref=["']([^"']+)["']/i);
     if (hrefMatch) {
       try {
-        return new URL(hrefMatch[1], baseUrl).href;
+        const candidate = new URL(hrefMatch[1], effectiveBase).href;
+        validateSafeUrl(candidate);
+        return candidate;
       } catch {
-        // ignore
+        // ignore invalid or unsafe URLs
       }
     }
   }
@@ -394,11 +385,20 @@ export async function fetchFeed(
     }
   }
 
-  // Handle rate limits or transient server errors with backoff
+  // Handle rate limits or transient server errors with Retry-After + bounded jittered backoff
   if (response.status === 429 || response.status === 503) {
-    const backoffMs = isYouTube ? 3000 + Math.floor(Math.random() * 1500) : 2000;
+    const backoffMs = computeRetryAfterDelayMs(response.headers, 0, {
+      baseDelayMs: isYouTube ? 3000 : 1500,
+      maxDelayMs: 10_000,
+    });
     await new Promise((r) => setTimeout(r, backoffMs));
     response = await exec();
+  }
+
+  // Classify HTTP 402 (paywalled) immediately with zero retry loops
+  if (response.status === 402) {
+    const classified = classifyHttpAccessStatus(response.status, response.headers);
+    throw new Error(`Feed access restricted (${classified.category}): ${classified.reason}`);
   }
 
   // Retry non-YouTube HTTP 403 once with standard browser User-Agent

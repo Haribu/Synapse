@@ -4,6 +4,12 @@ import TurndownService from "turndown";
 import { marked } from "marked";
 import { validateSafeUrl } from "@/lib/utils/ssrf";
 import { cleanArticleHtml, cleanArticleMarkdown } from "@/lib/utils/clean-article";
+import {
+  resolveCanonicalUrl,
+  discoverFeedAlternatesForSparsePage,
+} from "@/lib/services/readability-canonical";
+
+export { resolveCanonicalUrl, discoverFeedAlternatesForSparsePage };
 
 const turndown = new TurndownService({
   headingStyle: "atx",
