@@ -351,12 +351,12 @@ async fn post_feeds(
 
     let category = body.category.as_deref().unwrap_or("General");
     let editorial = body.editorial_type.as_deref().unwrap_or("independent");
-    let auto_full = body.auto_full_fetch.unwrap_or(false);
     let feed_type = if is_youtube_feed("rss", &effective_url) {
         "youtube"
     } else {
         "rss"
     };
+    let auto_full = body.auto_full_fetch.unwrap_or(feed_type != "youtube");
 
     match state.db.insert_feed(
         &resolved_title,

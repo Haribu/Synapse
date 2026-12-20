@@ -1750,7 +1750,7 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
   html = html.replace(/(<\/a>)([A-Za-z]{2,})/g, "$1 $2");
 
   // 14. Strict DOMPurify HTML sanitization (XSS defense)
-  return DOMPurify.sanitize(html.trim(), {
+  const sanitized = DOMPurify.sanitize(html.trim(), {
     ALLOWED_TAGS: [
       "p",
       "br",
@@ -1834,4 +1834,19 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
     ],
     ALLOW_DATA_ATTR: false,
   });
+
+  // 15. Ensure all external http(s) links open in a new tab/browser reliably (including Android PWA)
+  return sanitized.replace(
+    /<a\b([^>]*\bhref\s*=\s*["']https?:\/\/[^"']+["'][^>]*)>/gi,
+    (match, attrs: string) => {
+      let updated = attrs;
+      if (!/\btarget\s*=/i.test(updated)) {
+        updated += ' target="_blank"';
+      }
+      if (!/\brel\s*=/i.test(updated)) {
+        updated += ' rel="noopener noreferrer"';
+      }
+      return `<a${updated}>`;
+    }
+  );
 }

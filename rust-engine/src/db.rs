@@ -429,6 +429,11 @@ impl SynapseDb {
             );
             CREATE INDEX IF NOT EXISTS system_logs_created_idx ON system_logs(created_at DESC);
 
+            CREATE TABLE IF NOT EXISTS app_migrations (
+                key TEXT PRIMARY KEY,
+                applied_at INTEGER NOT NULL
+            );
+
             DROP TRIGGER IF EXISTS feed_items_fts_ai;
             DROP TRIGGER IF EXISTS feed_items_fts_au;
             DROP TRIGGER IF EXISTS feed_items_fts_ad;
@@ -741,6 +746,9 @@ impl SynapseDb {
         let mut inserted = 0;
 
         for item in items {
+            if crate::cleaner::is_non_english_title(&item.title) {
+                continue;
+            }
             let cleaned = clean_url(&item.url);
             let exists: Option<String> = tx
                 .query_row(
@@ -761,7 +769,14 @@ impl SynapseDb {
             } else if let Some(ref raw_content) = item.content {
                 let cleaned_html = crate::cleaner::clean_article_html(raw_content);
                 let cleaned_md = crate::extractor::html_to_gfm_markdown(&cleaned_html);
-                let mark_full = if !auto_full_fetch && cleaned_md.chars().count() >= 600 {
+                let lower_md = cleaned_md.to_ascii_lowercase();
+                let looks_truncated = cleaned_md.chars().count() < 1200
+                    || lower_md.contains("appeared first on")
+                    || lower_md.contains("continue reading")
+                    || lower_md.contains("read the full")
+                    || lower_md.ends_with("[...]")
+                    || lower_md.ends_with("[…]");
+                let mark_full = if !auto_full_fetch && !looks_truncated {
                     1_i64
                 } else {
                     0_i64
@@ -807,6 +822,65 @@ impl SynapseDb {
 
         tx.commit()?;
         Ok(inserted)
+    }
+
+    /// Purges unstarred, non-work feed items whose titles are predominantly non-Latin script.
+    pub fn purge_non_english_items(&self) -> Result<usize, DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let ids: Vec<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, title FROM feed_items WHERE coalesce(is_starred, 0) = 0 AND coalesce(is_work, 0) = 0",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?;
+            rows.filter_map(Result::ok)
+                .filter(|(_, title)| {
+                    title
+                        .as_deref()
+                        .map(crate::cleaner::is_non_english_title)
+                        .unwrap_or(false)
+                })
+                .map(|(id, _)| id)
+                .collect()
+        };
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let tx = conn.transaction()?;
+        let mut deleted = 0;
+        for id in &ids {
+            deleted += tx.execute("DELETE FROM feed_items WHERE id = ?1", params![id])?;
+        }
+        tx.commit()?;
+        Ok(deleted)
+    }
+
+    /// One-time idempotent migration: enables `auto_full_fetch = 1` on existing non-YouTube RSS feeds
+    /// so full-article extraction runs by default while preserving any subsequent user opt-outs.
+    pub fn enable_auto_full_fetch_for_rss_feeds(&self) -> Result<usize, DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let already_done: Option<String> = conn
+            .query_row(
+                "SELECT key FROM app_migrations WHERE key = 'auto_full_fetch_rss_default_v1'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if already_done.is_some() {
+            return Ok(0);
+        }
+        let tx = conn.transaction()?;
+        let updated = tx.execute(
+            "UPDATE feeds SET auto_full_fetch = 1 WHERE coalesce(feed_type, 'rss') != 'youtube' AND coalesce(auto_full_fetch, 0) = 0",
+            [],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO app_migrations (key, applied_at) VALUES ('auto_full_fetch_rss_default_v1', ?1)",
+            params![Utc::now().timestamp()],
+        )?;
+        tx.commit()?;
+        Ok(updated)
     }
 
     /// Quotes every whitespace token as `"token"*` so FTS5 operators (`OR`, `AND`, `NOT`, `-`, `:`)

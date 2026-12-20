@@ -119,6 +119,17 @@ async fn main() {
                 SynapseDb::open(&db_path).expect("Failed to open SQLite database")
             };
 
+            if let Ok(purged) = db.purge_non_english_items() {
+                if purged > 0 {
+                    eprintln!("[synapse-rs] Startup hygiene purged {purged} non-English feed item(s).");
+                }
+            }
+            if let Ok(upgraded) = db.enable_auto_full_fetch_for_rss_feeds() {
+                if upgraded > 0 {
+                    eprintln!("[synapse-rs] Enabled default auto_full_fetch on {upgraded} RSS feed(s).");
+                }
+            }
+
             let telemetry = Arc::new(RwLock::new(None));
 
             if sync_interval_secs > 0 {

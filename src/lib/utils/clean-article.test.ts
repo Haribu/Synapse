@@ -9,7 +9,7 @@ describe("cleanArticleHtml - Hyperlink & Monolithic Text Preservation", () => {
     const cleaned = cleanArticleHtml(input);
 
     expect(cleaned).toContain(
-      '<a href="https://www.foreignaffairs.com/regions/united-states">United States</a>'
+      '<a href="https://www.foreignaffairs.com/regions/united-states" target="_blank" rel="noopener noreferrer">United States</a>'
     );
     expect(cleaned).toContain("More than half a century ago");
     expect(cleaned).not.toContain('href=""');
@@ -21,10 +21,10 @@ describe("cleanArticleHtml - Hyperlink & Monolithic Text Preservation", () => {
     const cleaned = cleanArticleHtml(input);
 
     expect(cleaned).toContain(
-      '<a href="https://foreignaffairs.com/infrastructure.html">water infrastructure as well.</a>'
+      '<a href="https://foreignaffairs.com/infrastructure.html" target="_blank" rel="noopener noreferrer">water infrastructure as well.</a>'
     );
     expect(cleaned).toContain(
-      '<a href="https://defenseone.com/global/2026/10/14/ukraine-races-to-field-faster-interceptors-as-russia-hammers-its-energy-grid/">small, cheap, fast drones controlled remotely by operators on the ground using Starshield</a>'
+      '<a href="https://defenseone.com/global/2026/10/14/ukraine-races-to-field-faster-interceptors-as-russia-hammers-its-energy-grid/" target="_blank" rel="noopener noreferrer">small, cheap, fast drones controlled remotely by operators on the ground using Starshield</a>'
     );
   });
 
@@ -70,7 +70,7 @@ describe("cleanArticleHtml - Cross-Site Scripting (XSS) & Active Content Sanitiz
     expect(cleaned).not.toContain("onload");
     expect(cleaned).not.toContain("onclick");
     expect(cleaned).not.toContain("alert(document.cookie)");
-    expect(cleaned).toContain('<a href="https://example.com">Link</a>');
+    expect(cleaned).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">Link</a>');
   });
 
   it("neutralizes dangerous pseudo-protocols (javascript:, data:text/html)", () => {
@@ -847,12 +847,12 @@ Our editors’ top picks, delivered free to your inbox every Friday.</p>
     expect(cleanedHtml).not.toContain("Sign Up");
     expect(cleanedHtml).not.toContain("Note that when you provide your email address");
     expect(cleanedHtml).toContain(
-      'The Register <a href="https://www.theregister.com/1">revealed</a> problems'
+      'The Register <a href="https://www.theregister.com/1" target="_blank" rel="noopener noreferrer">revealed</a> problems'
     );
-    expect(cleanedHtml).toContain('<a href="https://example.com/api">API</a>s');
-    expect(cleanedHtml).toContain('(<a href="https://example.com/ref">source</a>)');
+    expect(cleanedHtml).toContain('<a href="https://example.com/api" target="_blank" rel="noopener noreferrer">API</a>s');
+    expect(cleanedHtml).toContain('(<a href="https://example.com/ref" target="_blank" rel="noopener noreferrer">source</a>)');
     expect(cleanedHtml).toContain(
-      '<em>Foreign Affairs</em> <a href="https://www.foreignaffairs.com/1">reported</a> earlier today.'
+      '<em>Foreign Affairs</em> <a href="https://www.foreignaffairs.com/1" target="_blank" rel="noopener noreferrer">reported</a> earlier today.'
     );
 
     const rawMd = `There is little hope that they will agree to a binding treaty to pace AI development, at least right now.

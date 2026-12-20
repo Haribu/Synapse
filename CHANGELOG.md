@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.0] - 2026-12-20
+
+### Added
+- **Full RSS Feed Extraction Audit (`bun run audit:feeds` / `scripts/audit-feeds.ts`):** Samples the latest article across all non-YouTube RSS feeds and classifies extraction health (`FULL_OK`, `RSS_TRUNCATED_UNHYDRATED`, `EXTRACTION_BOILERPLATE`, `HARD_PAYWALL`, `EMPTY`).
+- **Subscriber-Only Excerpt Notice Banner (`ReaderView.tsx`):** Displays an amber editorial notice with a direct **Open Original** button when a publisher gates full text behind a subscription, distinguishing paywalled excerpts from broken extractions without bypassing access controls.
+- **Rust Non-English Title Filter (`cleaner.rs`, `db.rs`, `main.rs`):** Ported `is_non_english_title` and startup `purge_non_english_items()` into `synapse-rs` to filter predominantly non-Latin cross-posts while preserving accented Latin titles and emojis.
+
+### Changed
+- **Default Auto-Hydration for RSS Feeds (`api.rs`, `db.rs`, `main.rs`):** Newly created non-YouTube RSS feeds now default to `auto_full_fetch = true`, accompanied by a one-time idempotent `app_migrations` upgrade (`auto_full_fetch_rss_default_v1`) for existing RSS feeds and stricter RSS truncation marker detection (`appeared first on`, `continue reading`, `< 1200` chars).
+
+### Fixed
+- **Obsidian Vault Env Clobbering (`docker-compose.rust.yml`):** Removed empty-default overrides for `OBSIDIAN_VAULT_PATH`, `AUTH_MODE`, `ALLOWED_EMAILS`, and `SYNAPSE_API_KEY` so `docker-compose.override.yml` values persist across Rust container deploys and `Feedback-Log.md` syncs cleanly.
+- **Mobile & PWA External Links (`cleaner.rs`, `clean-article.ts`, `ReaderView.tsx`):** Allowed and enforced `target="_blank" rel="noopener noreferrer"` on external `http(s)://` links in both Rust Ammonia and client DOMPurify pipelines, with a standalone-PWA `window.open` fallback in `ReaderView`.
+- **Substack Front-Matter & Ars Technica Gallery Caption Duplication (`extractor.rs`, `cleaner.rs`):** Penalized outer `<div>` wrappers enclosing `<article>`, prioritized Substack `.available-content`, stripped Substack masthead/avatar HTML chrome, and added post-order DOM caption deduplication in `clean_article_html()`.
+
 ## [2.0.0-rc.1] - 2026-12-14
 
 ### Added

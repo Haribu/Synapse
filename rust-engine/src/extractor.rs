@@ -105,6 +105,7 @@ static SEL_CHROME: Lazy<Selector> = Lazy::new(|| {
     Selector::parse("nav, header, footer, aside, form, menu, [role=\"navigation\"], [role=\"banner\"], [role=\"contentinfo\"]")
         .unwrap()
 });
+static SEL_ARTICLE: Lazy<Selector> = Lazy::new(|| Selector::parse("article").unwrap());
 
 fn is_boilerplate_token(token: &str) -> bool {
     matches!(
@@ -153,6 +154,20 @@ fn is_boilerplate_token(token: &str) -> bool {
             | "tag-list"
             | "comments"
             | "comment-section"
+            | "post-header"
+            | "publication-header"
+            | "author-head"
+            | "subscribe-widget"
+            | "subscription-widget-wrap"
+            | "post-ufi"
+            | "facepile"
+            | "like-button-container"
+            | "share-dialog"
+            | "navbar-wrapper"
+            | "main-menu"
+            | "lightbox"
+            | "pswp"
+            | "modal"
     )
 }
 
@@ -180,12 +195,21 @@ fn should_skip_element(el: &scraper::node::Element) -> bool {
     ) {
         return true;
     }
+    if el.attr("hidden").is_some() {
+        return true;
+    }
+    if let Some(style) = el.attr("style") {
+        let s = style.replace(' ', "").to_ascii_lowercase();
+        if s.contains("display:none") || s.contains("visibility:hidden") {
+            return true;
+        }
+    }
     if el.attr("aria-hidden").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false) {
         return true;
     }
     if let Some(role) = el.attr("role") {
         let r = role.trim().to_ascii_lowercase();
-        if matches!(r.as_str(), "navigation" | "banner" | "contentinfo" | "complementary" | "search") {
+        if matches!(r.as_str(), "navigation" | "banner" | "contentinfo" | "complementary" | "search" | "dialog") {
             return true;
         }
     }
@@ -196,7 +220,11 @@ fn should_skip_element(el: &scraper::node::Element) -> bool {
         if let Some(val) = el.attr(attr_name) {
             for tok in val.split_whitespace() {
                 let lower = tok.to_ascii_lowercase();
-                if is_boilerplate_token(&lower) {
+                if is_boilerplate_token(&lower)
+                    || lower.contains("lightbox")
+                    || lower.contains("subscribe-widget")
+                    || lower.contains("post-ufi")
+                {
                     return true;
                 }
             }
@@ -310,9 +338,15 @@ fn score_element(el: &ElementRef<'_>) -> i64 {
         }
     }
 
-    // Penalize outer page wrappers that enclose site navigation / headers / footers
+    // Penalize outer page wrappers that enclose site navigation / headers / footers or an <article>
     let chrome_count = el.select(&SEL_CHROME).count() as i64;
     score -= chrome_count * 70;
+    if tag != "article" && el.select(&SEL_ARTICLE).next().is_some() {
+        score -= 140;
+    }
+    if class_id.contains("available-content") || (class_id.contains("body") && class_id.contains("markup")) {
+        score += 180;
+    }
 
     let p_chars: usize = el
         .select(&SEL_P)
@@ -550,6 +584,32 @@ fn render_node_to_md(node: NodeRef<'_, Node>, out: &mut String, inline_mode: boo
                         }
                     } else {
                         out.push_str(&txt);
+                    }
+                }
+                "div" => {
+                    // Emit paragraph boundaries around leaf-like caption/credit divs so consecutive
+                    // duplicate captions (e.g. Ars Technica galleries) are separated for deduplication.
+                    let has_block_child = node.children().any(|c| {
+                        matches!(
+                            c.value(),
+                            Node::Element(cel)
+                                if matches!(
+                                    cel.name(),
+                                    "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "table" | "pre" | "blockquote" | "div" | "figure"
+                                )
+                        )
+                    });
+                    if !inline_mode && !has_block_child {
+                        let txt = collect_inline_text(node);
+                        if !txt.is_empty() {
+                            out.push_str("\n\n");
+                            out.push_str(&txt);
+                            out.push_str("\n\n");
+                        }
+                    } else {
+                        for child in node.children() {
+                            render_node_to_md(child, out, inline_mode);
+                        }
                     }
                 }
                 _ => {

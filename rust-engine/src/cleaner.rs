@@ -67,6 +67,15 @@ static RE_DOUBLE_SEP_TABLE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?:^|\n)\|\s*---\s*\|\s*\n\|\s*---\s*\|(?:\s*\n|$)").unwrap());
 static RE_SEPARATOR_INNER: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^(?:---\s*\|\s*)*---$").unwrap());
+static RE_EXTERNAL_ANCHOR: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?i)<a\b([^>]*\bhref\s*=\s*["']https?://[^"']+["'][^>]*)>"#).unwrap());
+static RE_HAS_TARGET: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\btarget\s*=").unwrap());
+static RE_SUBSTACK_AVATAR_IMG: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)<img\b[^>]*(?:alt\s*=\s*["'][^"']*'s avatar["']|substackcdn\.com/image/fetch/[^"']*w_(?:36|40),h_(?:36|40)[^"']*)[^>]*>"#).unwrap()
+});
+static RE_SUBSTACK_MASTHEAD_H1: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<h1\b[^>]*>\s*<a\b[^>]*href\s*=\s*["']/["'][^>]*>[\s\S]{1,160}?</a>\s*</h1>"#).unwrap()
+});
 
 /// Strips tracking query parameters (`utm_*`, `fbclid`, `gclid`, `mc_cid`, etc.) and `#utm_*` fragments
 /// while preserving meaningful query parameters (`?v=` on YouTube, `?id=` on Hacker News, etc.).
@@ -336,6 +345,7 @@ pub fn clean_article_html(raw_html: &str) -> String {
         .rm_tags(chrome_tags)
         .add_clean_content_tags(chrome_tags)
         .add_tags(["figure", "figcaption", "iframe"])
+        .add_tag_attributes("a", ["target"])
         .add_tag_attributes("iframe", ["src", "width", "height", "title"])
         .add_tag_attributes("code", ["class"])
         .add_tag_attributes("pre", ["class"])
@@ -361,7 +371,118 @@ pub fn clean_article_html(raw_html: &str) -> String {
         }
         String::new()
     });
-    without_bad_iframes.trim().to_string()
+    let with_target_blank = RE_EXTERNAL_ANCHOR.replace_all(&without_bad_iframes, |caps: &regex::Captures| {
+        let attrs = &caps[1];
+        if RE_HAS_TARGET.is_match(attrs) {
+            caps[0].to_string()
+        } else {
+            format!(r#"<a{} target="_blank">"#, attrs)
+        }
+    });
+    let without_avatars = RE_SUBSTACK_AVATAR_IMG.replace_all(&with_target_blank, "");
+    let without_masthead = RE_SUBSTACK_MASTHEAD_H1.replace_all(&without_avatars, "");
+    deduplicate_html_caption_blocks(without_masthead.trim())
+}
+
+fn node_contains_media_or_link(node: ego_tree::NodeRef<'_, scraper::Node>) -> bool {
+    for child in node.descendants() {
+        if let scraper::Node::Element(el) = child.value() {
+            if matches!(el.name(), "img" | "a" | "iframe" | "table" | "pre" | "code" | "video" | "audio") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn collect_plain_text(node: ego_tree::NodeRef<'_, scraper::Node>) -> String {
+    let mut buf = String::new();
+    for desc in node.descendants() {
+        if let scraper::Node::Text(t) = desc.value() {
+            buf.push_str(&t.text);
+            buf.push(' ');
+        }
+    }
+    normalize_block_key(&buf)
+}
+
+fn serialize_deduped_html_node(
+    node: ego_tree::NodeRef<'_, scraper::Node>,
+    seen_captions: &mut HashSet<String>,
+    out: &mut String,
+) {
+    for child in node.children() {
+        match child.value() {
+            scraper::Node::Text(t) => {
+                for ch in t.text.chars() {
+                    match ch {
+                        '&' => out.push_str("&amp;"),
+                        '<' => out.push_str("&lt;"),
+                        '>' => out.push_str("&gt;"),
+                        _ => out.push(ch),
+                    }
+                }
+            }
+            scraper::Node::Element(el) => {
+                let tag = el.name();
+                let mut caption_key_to_record: Option<String> = None;
+                if matches!(tag, "div" | "figcaption") && !node_contains_media_or_link(child) {
+                    let norm = collect_plain_text(child);
+                    if norm.is_empty() {
+                        continue;
+                    }
+                    if norm.len() >= 25 && norm.len() <= 450 {
+                        if seen_captions.contains(&norm) {
+                            continue;
+                        }
+                        caption_key_to_record = Some(norm);
+                    }
+                }
+                out.push('<');
+                out.push_str(tag);
+                for (name, val) in el.attrs() {
+                    out.push(' ');
+                    out.push_str(name);
+                    out.push_str("=\"");
+                    for ch in val.chars() {
+                        match ch {
+                            '&' => out.push_str("&amp;"),
+                            '"' => out.push_str("&quot;"),
+                            '<' => out.push_str("&lt;"),
+                            '>' => out.push_str("&gt;"),
+                            _ => out.push(ch),
+                        }
+                    }
+                    out.push('"');
+                }
+                out.push('>');
+                if !matches!(tag, "img" | "br" | "hr" | "meta" | "link" | "source" | "wbr") {
+                    serialize_deduped_html_node(child, seen_captions, out);
+                    out.push_str("</");
+                    out.push_str(tag);
+                    out.push('>');
+                }
+                if let Some(key) = caption_key_to_record {
+                    seen_captions.insert(key);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Removes duplicate text-only `<div>` / `<figcaption>` caption containers (e.g., Ars Technica
+/// responsive/lightbox gallery captions repeated 3-4 times per image) while preserving all images,
+/// links, tables, and unique body prose.
+fn deduplicate_html_caption_blocks(html: &str) -> String {
+    if html.is_empty() || (!html.contains("<div") && !html.contains("<figcaption")) {
+        return html.to_string();
+    }
+    let frag = scraper::Html::parse_fragment(html);
+    let mut seen_captions: HashSet<String> = HashSet::new();
+    let mut out = String::with_capacity(html.len());
+    serialize_deduped_html_node(*frag.root_element(), &mut seen_captions, &mut out);
+    out.trim().to_string()
 }
 
 fn normalize_block_key(block: &str) -> String {
@@ -571,6 +692,36 @@ pub fn is_generic_title(title: &str) -> bool {
     )
 }
 
+fn is_latin_letter(c: char) -> bool {
+    let cp = c as u32;
+    c.is_ascii_alphabetic()
+        || (0x00C0..=0x00D6).contains(&cp)
+        || (0x00D8..=0x00F6).contains(&cp)
+        || (0x00F8..=0x024F).contains(&cp)
+        || (0x1E00..=0x1EFF).contains(&cp)
+}
+
+/// Detects titles predominantly written in a non-Latin script (Cyrillic, CJK, Arabic, etc.),
+/// matching Synapse's TypeScript `isNonEnglishTitle` filter while preserving accented Latin
+/// characters, emojis, and isolated non-Latin symbols.
+pub fn is_non_english_title(title: &str) -> bool {
+    let mut total_letters: usize = 0;
+    let mut latin_letters: usize = 0;
+    for ch in title.chars() {
+        if ch.is_alphabetic() {
+            total_letters += 1;
+            if is_latin_letter(ch) {
+                latin_letters += 1;
+            }
+        }
+    }
+    if total_letters == 0 {
+        return false;
+    }
+    let non_latin = total_letters - latin_letters;
+    non_latin >= 4 && (non_latin as f64 / total_letters as f64) >= 0.30
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -651,5 +802,68 @@ mod tests {
         let deduped = clean_article_markdown(dup_md);
         assert_eq!(deduped.matches("Rivian’s UI is legible").count(), 1);
         assert!(deduped.contains("Next paragraph."));
+    }
+
+    #[test]
+    fn deduplicates_ars_technica_gallery_captions_in_html() {
+        let dune_html = r#"
+        <div>
+          <div>
+            <a href="https://cdn.arstechnica.net/wp-content/uploads/2026/12/dune13.jpg">
+              <img alt="scene" src="https://cdn.arstechnica.net/wp-content/uploads/2026/12/dune13-1024x707.jpg">
+            </a>
+            <div>
+              Chani and Paul nonetheless had twins together before their final estrangement.
+              <div>Warner Bros.</div>
+            </div>
+          </div>
+          <div>
+            <div>
+              <div>
+                <span>Chani and Paul nonetheless had twins together before their final estrangement.</span>
+                <span>Warner Bros.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div>
+            <div>
+              <span>Chani and Paul nonetheless had twins together before their final estrangement.</span>
+              <span>Warner Bros.</span>
+            </div>
+          </div>
+        </div>
+        "#;
+        let clean = clean_article_html(dune_html);
+        assert_eq!(
+            clean.matches("Chani and Paul nonetheless had twins together").count(),
+            1
+        );
+        assert!(clean.contains("dune13-1024x707.jpg"));
+    }
+
+    #[test]
+    fn enforces_target_blank_on_external_links_and_strips_substack_avatars() {
+        let html = r##"
+          <h1><a href="/"><span>ByteByteGo Newsletter</span></a></h1>
+          <img alt="ByteByteGo's avatar" src="https://substackcdn.com/image/fetch/w_36,h_36/avatar.png" width="36" height="36">
+          <p>1. <a href="https://x.com/lilybatch/status/2132887146675724728">How to AI-proof the tax system</a>.</p>
+          <p><a href="#section-2">Jump</a></p>
+        "##;
+        let clean = clean_article_html(html);
+        assert!(!clean.contains("ByteByteGo's avatar"));
+        assert!(!clean.contains("ByteByteGo Newsletter"));
+        assert!(clean.contains(r#"target="_blank""#));
+        assert!(clean.contains(r##"href="#section-2""##));
+    }
+
+    #[test]
+    fn detects_non_english_titles_while_preserving_accented_latin() {
+        assert!(is_non_english_title(
+            "Talk: Clojure, интерфейсы и потерянные смыслы @ Организованное программирование"
+        ));
+        assert!(!is_non_english_title("Review: With Dune Part III, we have a sci-fi trilogy"));
+        assert!(!is_non_english_title("🍿 Netflix: Café résumé naïve"));
     }
 }

@@ -333,7 +333,7 @@ export function ReaderView({
     }
   }, [item?.id]);
 
-  // Handle image clicks inside article body for lightbox preview
+  // Handle image clicks (lightbox) and external link taps (reliable mobile/PWA opening)
   const handleContentClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (target.tagName && target.tagName.toLowerCase() === "img") {
@@ -341,6 +341,25 @@ export function ReaderView({
       if (img.src && !img.src.startsWith("data:")) {
         e.preventDefault();
         setLightboxImg({ src: img.src, alt: img.alt || "Article image" });
+      }
+      return;
+    }
+
+    const anchor = target.closest("a");
+    if (anchor && anchor.href && /^https?:\/\//i.test(anchor.href)) {
+      if (!anchor.target) {
+        anchor.target = "_blank";
+      }
+      if (!anchor.rel) {
+        anchor.rel = "noopener noreferrer";
+      }
+      const isStandalonePwa =
+        typeof window !== "undefined" &&
+        window.matchMedia &&
+        window.matchMedia("(display-mode: standalone)").matches;
+      if (isStandalonePwa) {
+        e.preventDefault();
+        window.open(anchor.href, "_blank", "noopener,noreferrer");
       }
     }
   };
@@ -849,6 +868,11 @@ export function ReaderView({
       );
   }
   const isSnippetOnly = !currentIsFullFetched && (!currentFullHtml || currentFullHtml.length < 500);
+  const isPaywalledExcerpt =
+    /(?:this post is for paid subscribers|subscribe to continue reading|already a paid subscriber|become a paid subscriber|sign in to read the full|members-only story|subscriber-only)/i.test(
+      displayHtml
+    ) ||
+    Boolean(hydrateError && /\b(?:402|403|paywall|subscriber)\b/i.test(hydrateError));
 
   // Estimate reading time from plain text word count (~230 wpm)
   const plainWordCount = displayHtml
@@ -1472,6 +1496,30 @@ export function ReaderView({
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               </div>
+            </div>
+          )}
+
+          {/* Paywall / Subscriber-Only Excerpt Notice */}
+          {isPaywalledExcerpt && (
+            <div className="mb-6 p-4 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="space-y-0.5">
+                <p className="font-semibold text-amber-900 dark:text-amber-200">
+                  Subscriber-only article
+                </p>
+                <p className="text-amber-800/80 dark:text-amber-300/80">
+                  The publisher gates the full text behind a subscription. Showing the available
+                  public excerpt.
+                </p>
+              </div>
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0 transition-colors"
+              >
+                <span>Open Original</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
             </div>
           )}
 
