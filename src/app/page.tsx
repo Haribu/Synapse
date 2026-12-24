@@ -62,6 +62,9 @@ export default function HomePage() {
   const [items, setItems] = useState<any[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [itemsLoading, setItemsLoading] = useState(false);
+  const [loadingBodyId, setLoadingBodyId] = useState<string | null>(null);
+  const [bodyLoadErrorId, setBodyLoadErrorId] = useState<string | null>(null);
+  const [bodyRetryNonce, setBodyRetryNonce] = useState(0);
   const [limit, setLimit] = useState(PAGE_SIZE);
 
   const [selectedView, setSelectedView] = useState<View>("unread");
@@ -343,7 +346,7 @@ export default function HomePage() {
           const timeB = b.publishedAt ? new Date(b.publishedAt).getTime() : 0;
           return timeB - timeA;
         });
-        setItems(combined);
+        setItems((prev) => mergeItemsPreservingBody(prev, combined));
         saveArticlesToOfflineCache(combined);
         return;
       }
@@ -357,7 +360,7 @@ export default function HomePage() {
           publishedAt: it.createdAt,
           sourceQueue: "research_inbox" as const,
         }));
-        setItems(loadedReadingList);
+        setItems((prev) => mergeItemsPreservingBody(prev, loadedReadingList));
         saveArticlesToOfflineCache(loadedReadingList);
         return;
       }
@@ -391,7 +394,7 @@ export default function HomePage() {
           const refetched = await fetch(`/api/items?${params.toString()}`);
           const refetchedData = await refetched.json();
           const itemsResult = refetchedData.items || [];
-          setItems(itemsResult);
+          setItems((prev) => mergeItemsPreservingBody(prev, itemsResult));
           saveArticlesToOfflineCache(itemsResult);
           refreshFeedsAndBoards();
         } catch (fetchErr) {
@@ -404,7 +407,7 @@ export default function HomePage() {
           selectedView === "starred"
             ? rawItems.map((it: any) => ({ ...it, sourceQueue: "read_later" as const }))
             : rawItems;
-        setItems(itemsResult);
+        setItems((prev) => mergeItemsPreservingBody(prev, itemsResult));
         saveArticlesToOfflineCache(itemsResult);
       }
     } catch (err) {
@@ -457,21 +460,70 @@ export default function HomePage() {
   const hasActiveItem = Boolean(activeItem);
   const inFlightBodyIdsRef = useRef<Set<string>>(new Set());
 
+  // Preserve already-loaded article bodies when list endpoints return ?summary=true payloads
+  const mergeItemsPreservingBody = useCallback((prev: any[], incoming: any[]) => {
+    const prevById = new Map<string, any>();
+    for (const p of prev) {
+      if (p?.id && (p.fullContentHtml || p.fullContentMarkdown)) {
+        prevById.set(p.id, p);
+      }
+    }
+    if (prevById.size === 0) return incoming;
+    return incoming.map((it) => {
+      if (!it?.id || it.fullContentHtml || it.fullContentMarkdown) return it;
+      const existing = prevById.get(it.id);
+      if (!existing) return it;
+      return {
+        ...it,
+        fullContentHtml: existing.fullContentHtml,
+        fullContentMarkdown: existing.fullContentMarkdown,
+        isFullFetched: it.isFullFetched ?? existing.isFullFetched,
+      };
+    });
+  }, []);
+
   // Lazy-load full HTML/Markdown body on article open so list endpoints stay lightweight (?summary=true).
   // Deliberately depends only on selection/body presence (NOT `items`) so marking an article read/starred
   // while the fetch is in flight never cancels the response and leaves the Reader stuck on the snippet.
   useEffect(() => {
-    if (!selectedItemId || !hasActiveItem || activeHasBody) return;
+    if (!selectedItemId || !hasActiveItem || activeHasBody) {
+      if (selectedItemId && activeHasBody && bodyLoadErrorId === selectedItemId) {
+        setBodyLoadErrorId(null);
+      }
+      return;
+    }
     if (typeof navigator === "undefined" || !navigator.onLine) return;
     if (inFlightBodyIdsRef.current.has(selectedItemId)) return;
 
     const targetId = selectedItemId;
+    let cancelled = false;
     inFlightBodyIdsRef.current.add(targetId);
-    fetch(`/api/items/${targetId}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!data?.item) return;
-        const full = data.item;
+    setLoadingBodyId(targetId);
+    setBodyLoadErrorId((prev) => (prev === targetId ? null : prev));
+
+    const fetchWithRetry = async () => {
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await fetch(`/api/items/${targetId}`, { cache: "no-store" });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.item) return data.item;
+          }
+          lastErr = new Error(`HTTP ${res.status}`);
+        } catch (err) {
+          lastErr = err;
+        }
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+      }
+      throw lastErr || new Error("Failed to load full article body");
+    };
+
+    fetchWithRetry()
+      .then((full) => {
+        if (cancelled) return;
         setItems((prev) =>
           prev.map((it) =>
             it.id === targetId
@@ -487,11 +539,22 @@ export default function HomePage() {
           )
         );
         saveArticlesToOfflineCache([full]);
+        setBodyLoadErrorId((prev) => (prev === targetId ? null : prev));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBodyLoadErrorId(targetId);
+        }
       })
       .finally(() => {
         inFlightBodyIdsRef.current.delete(targetId);
+        setLoadingBodyId((prev) => (prev === targetId ? null : prev));
       });
-  }, [selectedItemId, hasActiveItem, activeHasBody]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedItemId, hasActiveItem, activeHasBody, bodyRetryNonce]);
 
   const totalUnread = useMemo(
     () => feeds.reduce((sum, f) => sum + (f.unreadCount || 0), 0),
@@ -1534,6 +1597,15 @@ export default function HomePage() {
                   setItems((prev) =>
                     prev.map((it) => (it.id === updated.id ? { ...it, ...updated } : it))
                   );
+                }}
+                bodyLoading={loadingBodyId === activeItem?.id}
+                bodyLoadError={bodyLoadErrorId === activeItem?.id}
+                onRetryLoadBody={() => {
+                  if (activeItem?.id) {
+                    inFlightBodyIdsRef.current.delete(activeItem.id);
+                    setBodyLoadErrorId(null);
+                    setBodyRetryNonce((n) => n + 1);
+                  }
                 }}
                 onToggleFocusReader={() => setItemListCollapsed((prev) => !prev)}
                 isFocusReader={itemListCollapsed}

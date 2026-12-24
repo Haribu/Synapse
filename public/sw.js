@@ -1,5 +1,5 @@
 // Synapse PWA Service Worker
-const CACHE_NAME = "synapse-cache-v4";
+const CACHE_NAME = "synapse-cache-v5";
 const STATIC_ASSETS = [
   "/",
   "/manifest.json",
@@ -60,7 +60,11 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    fetch(event.request)
+    fetch(
+      event.request.mode === "navigate"
+        ? new Request(event.request, { cache: "no-store" })
+        : event.request
+    )
       .then((response) => {
         // Cache valid static responses
         if (

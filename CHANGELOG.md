@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.5] - 2026-12-24
+
+### Fixed
+- **Mid-Word Truncation & Silent Lazy-Load Failures (`src/app/page.tsx`, `src/components/ReaderView.tsx`):** Added `cache: "no-store"` with 2-attempt retry on `/api/items/:id` body fetches, preserved already-loaded article bodies across `?summary=true` list refreshes (`mergeItemsPreservingBody`), replaced silent snippet flashes with a loading skeleton while fetching, and added an inline retry banner when the full body fails to load or is missing on a `isFullFetched` item.
+- **PWA Stale Shell Cache (`public/sw.js`):** Bumped `CACHE_NAME` to `synapse-cache-v5` and forced `cache: "no-store"` on `navigate` requests so mobile PWAs always pick up updated JS bundles on launch/refresh.
+
 ## [2.2.4] - 2026-12-24
 
 ### Added

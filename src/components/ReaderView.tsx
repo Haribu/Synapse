@@ -97,6 +97,9 @@ export interface ReaderViewProps {
   onVideoPlay?: (itemId: string) => void;
   autoPlayVideoId?: string | null;
   onAutoPlayConsumed?: () => void;
+  bodyLoading?: boolean;
+  bodyLoadError?: boolean;
+  onRetryLoadBody?: () => void;
   onSaveToResearch?: (payload: {
     url: string;
     title: string;
@@ -139,6 +142,9 @@ export function ReaderView({
   onVideoPlay,
   autoPlayVideoId,
   onAutoPlayConsumed,
+  bodyLoading = false,
+  bodyLoadError = false,
+  onRetryLoadBody,
   onSaveToResearch,
 }: ReaderViewProps) {
   const [hydrating, setHydrating] = useState(false);
@@ -857,7 +863,17 @@ export function ReaderView({
         ""
       );
   }
-  const isSnippetOnly = !currentIsFullFetched && (!currentFullHtml || currentFullHtml.length < 500);
+  const hasLoadedBody = Boolean(currentFullHtml || item.fullContentMarkdown);
+  const showBodySkeleton = bodyLoading && !hasLoadedBody;
+  const showBodyRetryBanner =
+    !bodyLoading &&
+    !hasLoadedBody &&
+    (bodyLoadError || (currentIsFullFetched && Boolean(item.snippet)));
+  const isSnippetOnly =
+    !showBodySkeleton &&
+    !showBodyRetryBanner &&
+    !currentIsFullFetched &&
+    (!currentFullHtml || currentFullHtml.length < 500);
   const isPaywalledExcerpt =
     /(?:this post is for paid subscribers|subscribe to continue reading|already a paid subscriber|become a paid subscriber|sign in to read the full|members-only story|subscriber-only)/i.test(
       displayHtml
@@ -1513,16 +1529,60 @@ export function ReaderView({
             </div>
           )}
 
+          {/* Body Loading Skeleton (prevents flashing 300-char mid-word snippet during lazy fetch) */}
+          {showBodySkeleton && (
+            <div className="my-6 space-y-4 animate-pulse" aria-live="polite" aria-busy="true">
+              <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-500" />
+                <span>Loading full article...</span>
+              </div>
+              <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-11/12" />
+              <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-full" />
+              <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-5/6" />
+              <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-4/5" />
+              <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-full" />
+              <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-3/4" />
+            </div>
+          )}
+
+          {/* Body Load Error / Missing Cached Body Retry Banner */}
+          {showBodyRetryBanner && (
+            <div className="my-6 p-4 md:p-5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 font-bold text-xs text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <span>Could not load full article body</span>
+                </div>
+                <p className="text-xs text-amber-800/80 dark:text-amber-300/80">
+                  Showing preview snippet until the full article body loads.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={onRetryLoadBody || handleHydrate}
+                  disabled={hydrating}
+                  className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 active:scale-95 text-white transition-all shadow-md flex items-center justify-center gap-2"
+                >
+                  <RefreshCw className={`w-4 h-4 ${hydrating ? "animate-spin" : ""}`} />
+                  <span>Tap to retry</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Rendered HTML Content */}
-          <div
-            ref={contentRef}
-            onClick={handleContentClick}
-            className={`reader-content text-slate-800 dark:text-slate-200 select-text ${fontClass} ${
-              a11ySettings?.hideHeaderImages ? "hide-hero-images" : ""
-            }`}
-            style={readerStyle}
-            dangerouslySetInnerHTML={{ __html: displayHtml }}
-          />
+          {!showBodySkeleton && (
+            <div
+              ref={contentRef}
+              onClick={handleContentClick}
+              className={`reader-content text-slate-800 dark:text-slate-200 select-text ${fontClass} ${
+                a11ySettings?.hideHeaderImages ? "hide-hero-images" : ""
+              }`}
+              style={readerStyle}
+              dangerouslySetInnerHTML={{ __html: displayHtml }}
+            />
+          )}
 
           {/* Pending Video Detour Return Card (bottom, right above Post-Read) */}
           {pendingVideoDetour && onCompleteVideoDetour && (
