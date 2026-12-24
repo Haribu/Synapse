@@ -754,10 +754,18 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
     ""
   );
 
-  // 15d. Strip Oso Cloud / tech blog developer marketing callouts and demo buttons
+  // 15d. Strip Oso Cloud / Wiz / vendor developer marketing callouts, sign-in links, and demo buttons
   md = md.replace(
-    /(?:^|\n)#{1,6}\s*(?:Try Oso|Get Started with Oso|Oso Cloud|Schedule a Demo|Talk to an Engineer|Join our Community)[\s\S]*?(?=\n\n#{1,6}|\n\n[A-Z0-9]|$)/gi,
+    /(?:^|\n)#{1,6}\s*(?:Try Oso|Get Started with Oso|Oso Cloud|Schedule a Demo|Talk to an Engineer|Join our Community|Ready to see [^\n]{1,60} in action\??)[\s\S]*?(?=\n\n#{1,6}|\n\n[A-Z0-9]|$)/gi,
     ""
+  );
+  md = md.replace(
+    /(?:^|\n)[ \t]*(?:[-*][ \t]+)?\[(?:Sign\s*in|Log\s*in)\]\([^\n)]+\)[ \t]*(?=\n|$)/gi,
+    "\n"
+  );
+  md = md.replace(
+    /(?:^|\n)[ \t]*(?:(?:[-*][ \t]+)?\[(?:Get|Book|Request|Schedule)\s+a\s+demo\]\([^\n)]*\/demo[^\n)]*\)[ \t]*)+(?=\n|$)/gi,
+    "\n"
   );
   md = md.replace(
     /(?:^|\n)\s*\[(?:Try Oso Cloud|Schedule a Demo|Book a Demo|Talk to an Engineer|Read the Docs)\]\([^\)]+\)[^\n]*/gi,
@@ -1403,13 +1411,25 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
   );
   html = html.replace(/<ul[^>]*(?:translation-flags|gtranslate)[^>]*>[\s\S]*?<\/ul>/gi, "");
 
-  // 9i. Strip Oso Cloud / Developer marketing callouts and demo buttons
+  // 9i. Strip Oso Cloud / Wiz / vendor marketing callouts, sign-in nav items, and demo buttons
   html = html.replace(
     /<div[^>]*(?:oso-cloud|schedule-demo|demo-cta|developer-cta)[^>]*>[\s\S]*?<\/div>/gi,
     ""
   );
   html = html.replace(
-    /<h[1-6][^>]*>\s*(?:Try Oso\b|Get Started with Oso|Oso Cloud|Schedule a Demo|Talk to an Engineer|Join our Community)\s*<\/h[1-6]>[\s\S]*?(?=<h[1-6]|$)/gi,
+    /<ul\b[^>]*>\s*<li\b[^>]*>\s*<a\b[^>]*>\s*(?:Sign\s*in|Log\s*in)\s*<\/a>\s*<\/li>\s*<\/ul>/gi,
+    ""
+  );
+  html = html.replace(
+    /<a\b[^>]*href=["'][^"']*(?:\/login|\/signin|\/sign-in)[^"']*["'][^>]*>\s*(?:Sign\s*in|Log\s*in)\s*<\/a>/gi,
+    ""
+  );
+  html = html.replace(
+    /<h[1-6]\b[^>]*>\s*(?:Try Oso\b|Get Started with Oso|Oso Cloud|Schedule a Demo|Talk to an Engineer|Join our Community|Ready to see [^<]{1,60} in action\??)\s*<\/h[1-6]>(?:\s*<a\b[^>]*>[\s\S]{0,200}?demo[\s\S]{0,100}?<\/a>)*[\s\S]*?(?=<h[1-6]|$)/gi,
+    ""
+  );
+  html = html.replace(
+    /<a\b[^>]*href=["'][^"']*\/demo(?:\?[^"']*|#[^"']*)?["'][^>]*>\s*(?:<span[^>]*>\s*)*(?:Get|Book|Request|Schedule)\s+a\s+demo(?:\s*<\/span>)*\s*<\/a>/gi,
     ""
   );
 

@@ -1,6 +1,6 @@
 [package]
 name = "synapse-rs"
-version = "2.2.0"
+version = "2.2.1"
 edition = "2021"
 description = "High-performance zero-JSDOM Rust backend, Readability extractor, feed sync engine, and SQLite/FTS5 API server for Synapse RSS++."
 license = "MIT"

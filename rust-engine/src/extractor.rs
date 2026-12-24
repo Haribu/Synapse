@@ -1,7 +1,8 @@
 use crate::cleaner::{
     clean_article_html, clean_article_markdown, clean_url, decode_html_entities,
 };
-use crate::ssrf::resolve_and_validate_url;
+use crate::ssrf::{resolve_and_validate_url, safe_fetch, safe_fetch_article, validate_safe_url};
+use std::time::Duration;
 use ego_tree::NodeRef;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -342,7 +343,8 @@ fn score_element(el: &ElementRef<'_>) -> i64 {
     let chrome_count = el.select(&SEL_CHROME).count() as i64;
     score -= chrome_count * 70;
     if tag != "article" && el.select(&SEL_ARTICLE).next().is_some() {
-        score -= 140;
+        let article_count = el.select(&SEL_ARTICLE).count() as i64;
+        score -= 220 + (article_count * 80);
     }
     if class_id.contains("available-content") || (class_id.contains("body") && class_id.contains("markup")) {
         score += 180;
@@ -733,6 +735,111 @@ pub fn extract_from_html(raw_html: &str, page_url: Option<&str>) -> Option<Extra
     })
 }
 
+fn escape_html_text(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Lightweight Markdown-to-HTML converter for Jina Reader fallback output.
+/// Converts headings, paragraphs, unordered/ordered list items, blockquotes, and inline links/bold.
+pub fn markdown_to_simple_html(md: &str) -> String {
+    let re_link = Regex::new(r"\[([^\]]+)\]\((https?://[^)\s]+)\)").unwrap();
+    let mut out = String::with_capacity(md.len() + 256);
+
+    for raw_block in md.split("\n\n") {
+        let block = raw_block.trim();
+        if block.is_empty() {
+            continue;
+        }
+        let render_inline = |line: &str| -> String {
+            let escaped = escape_html_text(line);
+            re_link
+                .replace_all(&escaped, r#"<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>"#)
+                .into_owned()
+        };
+
+        if let Some(rest) = block.strip_prefix("### ") {
+            out.push_str(&format!("<h3>{}</h3>\n", render_inline(rest)));
+        } else if let Some(rest) = block.strip_prefix("## ") {
+            out.push_str(&format!("<h2>{}</h2>\n", render_inline(rest)));
+        } else if let Some(rest) = block.strip_prefix("# ") {
+            out.push_str(&format!("<h1>{}</h1>\n", render_inline(rest)));
+        } else if let Some(rest) = block.strip_prefix("> ") {
+            out.push_str(&format!("<blockquote><p>{}</p></blockquote>\n", render_inline(rest)));
+        } else if block.lines().all(|l| {
+            let t = l.trim();
+            t.starts_with("- ") || t.starts_with("* ")
+        }) {
+            out.push_str("<ul>\n");
+            for l in block.lines() {
+                let t = l.trim();
+                let item = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).unwrap_or(t);
+                out.push_str(&format!("<li>{}</li>\n", render_inline(item)));
+            }
+            out.push_str("</ul>\n");
+        } else {
+            let joined = block.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+            out.push_str(&format!("<p>{}</p>\n", render_inline(&joined)));
+        }
+    }
+    clean_article_html(&out)
+}
+
+/// Fetches and extracts an article via direct browser-profile HTTP first, then falls back to
+/// Jina Reader (`https://r.jina.ai/{url}`) when blocked by Cloudflare/403/429/503 or returning
+/// insufficient text (< 120 chars). Always validates the original URL against SSRF rules first.
+pub async fn fetch_and_extract_article(url: &str) -> Option<ExtractedArticle> {
+    if validate_safe_url(url).is_err() {
+        return None;
+    }
+
+    if let Ok(resp) = safe_fetch_article(url, 5, Duration::from_secs(15)).await {
+        if (200..300).contains(&resp.status) {
+            let html = String::from_utf8_lossy(&resp.body);
+            if let Some(ext) = extract_from_html(&html, Some(&resp.final_url)) {
+                if ext.content_markdown.chars().count() >= 120 {
+                    return Some(ext);
+                }
+            }
+        }
+    }
+
+    // Fallback to Jina Reader proxy for Cloudflare/JS-stub origins (e.g. MalwareTech)
+    let jina_url = format!("https://r.jina.ai/{url}");
+    if let Ok(resp) = safe_fetch(&jina_url, None, 3, Duration::from_secs(20)).await {
+        if (200..300).contains(&resp.status) {
+            let raw_md = String::from_utf8_lossy(&resp.body);
+            let title = raw_md
+                .lines()
+                .find_map(|l| l.strip_prefix("Title:"))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            let cleaned_md = clean_article_markdown(&raw_md);
+            if cleaned_md.chars().count() >= 120 && !is_challenge_or_captcha(&title, &cleaned_md) {
+                let html = markdown_to_simple_html(&cleaned_md);
+                return Some(ExtractedArticle {
+                    title: if title.is_empty() {
+                        url.to_string()
+                    } else {
+                        title
+                    },
+                    byline: None,
+                    excerpt: None,
+                    content_html: html,
+                    content_markdown: cleaned_md,
+                    site_name: None,
+                    published_time: None,
+                    canonical_url: Some(clean_url(url)),
+                    video_id: None,
+                });
+            }
+        }
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -802,5 +909,14 @@ mod tests {
     fn rejects_cloudflare_turnstile_challenge_pages() {
         let html = r#"<html><head><title>Just a moment...</title></head><body><main><p>Verify you are not a bot before proceeding. Cloudflare Ray ID: 12345</p></main></body></html>"#;
         assert!(extract_from_html(html, Some("https://example.com")).is_none());
+    }
+
+    #[test]
+    fn markdown_to_simple_html_preserves_links_and_headings() {
+        let md = "## Overview\n\nRead the [full report](https://example.com/report) for details.\n\n- Item one\n- Item two";
+        let html = markdown_to_simple_html(md);
+        assert!(html.contains("<h2>Overview</h2>"));
+        assert!(html.contains(r#"<a href="https://example.com/report" target="_blank" rel="noopener noreferrer">full report</a>"#));
+        assert!(html.contains("<li>Item one</li>"));
     }
 }

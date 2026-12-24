@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.1] - 2026-12-24
+
+### Changed
+- **Staggered YouTube Sync & Transient Retry (`rust-engine/src/sync.rs`):** Reduced YouTube pool concurrency from `2` to `1` with `750ms` polite delay and capped scheduled ticks at `18` oldest-first channels (`MAX_YOUTUBE_PER_TICK`) to eliminate simultaneous 90-feed HTTP 503 bursts. Added a per-batch YouTube circuit breaker that cleanly defers remaining channels on HTTP 503, plus a `20s` fetch timeout with up to 2 jittered retries (`1200ms`, `3000ms`) for transient network/DNS errors and HTTP `502`/`503`/`504`.
+- **Service Worker Cache Invalidation (`public/sw.js`):** Bumped `CACHE_NAME` to `synapse-cache-v3` so installed PWAs pick up updated reader bundles.
+
+### Fixed
+- **Vendor "Sign in" & "Get a demo" Boilerplate (`rust-engine/src/cleaner.rs`, `rust-engine/src/extractor.rs`, `src/lib/utils/clean-article.ts`):** Stripped vendor login nav lists (`Sign in` / `Log in`) and demo CTA blocks (`Get a demo`, `Ready to see ... in action?`) in both HTML and Markdown pipelines, and strengthened the outer-wrapper penalty in `extractor.rs` so vendor blogs extract `<article>` directly without site chrome.
+- **External Link Navigation in Standalone PWAs (`src/components/ReaderView.tsx`, `rust-engine/src/cleaner.rs`):** Removed the `e.preventDefault()` + `window.open(..., "noopener,noreferrer")` override on standalone PWAs that silently suppressed external link clicks on Android Chrome, allowing native `<a target="_blank" rel="noopener noreferrer">` navigation. Also enforced `rel="noopener noreferrer"` alongside `target="_blank"` on external anchors in Rust.
+
 ## [2.2.0] - 2026-12-20
 
 ### Added

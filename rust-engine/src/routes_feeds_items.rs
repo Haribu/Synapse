@@ -1,7 +1,7 @@
 use crate::api::AppState;
 use crate::cleaner::clean_article_markdown;
-use crate::extractor::{extract_from_html, html_to_gfm_markdown};
-use crate::ssrf::{safe_fetch, safe_fetch_article};
+use crate::extractor::{extract_from_html, fetch_and_extract_article, html_to_gfm_markdown};
+use crate::ssrf::safe_fetch;
 use crate::sync::{sync_all_feeds, sync_single_feed};
 use axum::{
     extract::{Path as AxumPath, Query, State},
@@ -1145,13 +1145,7 @@ async fn post_batch_hydrate(
                 Ok(p) => p,
                 Err(_) => return (id, None),
             };
-            let extracted = match safe_fetch_article(&url, 5, Duration::from_secs(12)).await {
-                Ok(resp) if (200..300).contains(&resp.status) => {
-                    let html = String::from_utf8_lossy(&resp.body);
-                    extract_from_html(&html, Some(&resp.final_url))
-                }
-                _ => None,
-            };
+            let extracted = fetch_and_extract_article(&url).await;
             (id, extracted)
         });
     }
@@ -1385,13 +1379,7 @@ async fn post_item_hydrate(
     };
 
     if let Some((title, url, feed_id, existing_md, _video_id)) = fi_opt {
-        let extracted = match safe_fetch_article(&url, 5, Duration::from_secs(12)).await {
-            Ok(resp) if (200..300).contains(&resp.status) => {
-                let html = String::from_utf8_lossy(&resp.body);
-                extract_from_html(&html, Some(&resp.final_url))
-            }
-            _ => None,
-        };
+        let extracted = fetch_and_extract_article(&url).await;
 
         let Some(ext) = extracted else {
             if let Some(md) = existing_md.filter(|m| m.trim().len() >= 100) {

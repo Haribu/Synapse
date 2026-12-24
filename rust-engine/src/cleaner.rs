@@ -70,8 +70,30 @@ static RE_SEPARATOR_INNER: Lazy<Regex> =
 static RE_EXTERNAL_ANCHOR: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?i)<a\b([^>]*\bhref\s*=\s*["']https?://[^"']+["'][^>]*)>"#).unwrap());
 static RE_HAS_TARGET: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\btarget\s*=").unwrap());
+static RE_HAS_REL: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\brel\s*=").unwrap());
+static RE_VENDOR_SIGNIN_LI: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<ul\b[^>]*>\s*<li\b[^>]*>\s*<a\b[^>]*>\s*(?:sign\s*in|log\s*in)\s*</a>\s*</li>\s*</ul>"#).unwrap()
+});
+static RE_VENDOR_SIGNIN_LINK: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["'][^"']*(?:/login|/signin|/sign-in)[^"']*["'][^>]*>\s*(?:sign\s*in|log\s*in)\s*</a>"#).unwrap()
+});
+static RE_VENDOR_DEMO_LINK: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["'][^"']*/demo(?:\?[^"']*|#[^"']*)?["'][^>]*>\s*(?:<span[^>]*>\s*)*(?:get|book|request|schedule)\s+a\s+demo(?:\s*</span>)*\s*</a>"#).unwrap()
+});
+static RE_VENDOR_READY_CTA: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*ready\s+to\s+see\s+[^<]{1,60}\s+in\s+action\??\s*</h[1-6]>(?:\s*<a\b[^>]*>[\s\S]{0,200}?demo[\s\S]{0,100}?</a>)*"#).unwrap()
+});
+static RE_MD_VENDOR_SIGNIN: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?im)^[ \t]*(?:[-*][ \t]+)?\[(?:sign\s*in|log\s*in)\]\([^)\n]+\)[ \t]*$\n?").unwrap()
+});
+static RE_MD_VENDOR_DEMO: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?im)^[ \t]*(?:(?:[-*][ \t]+)?\[(?:get|book|request|schedule)\s+a\s+demo\]\([^)\n]*/demo[^)\n]*\)[ \t]*)+$\n?").unwrap()
+});
+static RE_MD_VENDOR_READY_CTA: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?im)^[ \t]*#{1,6}[ \t]+ready\s+to\s+see\s+[^\n]{1,60}\s+in\s+action\??[ \t]*$\n?").unwrap()
+});
 static RE_SUBSTACK_AVATAR_IMG: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?i)<img\b[^>]*(?:alt\s*=\s*["'][^"']*'s avatar["']|substackcdn\.com/image/fetch/[^"']*w_(?:36|40),h_(?:36|40)[^"']*)[^>]*>"#).unwrap()
+    Regex::new(r#"(?i)<img\b[^>]*(?:alt\s*=\s*["'][^"']*'s avatar["']|substackcdn\.com/image/fetch/[^"']*w_(?:32|36|40),h_(?:32|36|40)[^"']*)[^>]*>"#).unwrap()
 });
 static RE_SUBSTACK_MASTHEAD_H1: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?is)<h1\b[^>]*>\s*<a\b[^>]*href\s*=\s*["']/["'][^>]*>[\s\S]{1,160}?</a>\s*</h1>"#).unwrap()
@@ -336,6 +358,7 @@ pub fn clean_article_html(raw_html: &str) -> String {
         return String::new();
     }
     let precleaned = RE_REFERRER_LEAK.replace_all(raw_html, "");
+    let precleaned_no_media = RE_MEDIA_CSS.replace_all(&precleaned, " ");
     let chrome_tags = [
         "nav", "header", "footer", "aside", "menu", "form", "button", "select", "option",
         "textarea", "input", "noscript", "svg", "template", "dialog",
@@ -360,7 +383,7 @@ pub fn clean_article_html(raw_html: &str) -> String {
             Some(value.into())
         });
 
-    let sanitized = builder.clean(&precleaned).to_string();
+    let sanitized = builder.clean(&precleaned_no_media).to_string();
     // Drop any `<iframe>...</iframe>` whose `src` was stripped (even when width/height/title remain)
     let without_bad_iframes = RE_EMPTY_OR_BAD_IFRAME.replace_all(&sanitized, |caps: &regex::Captures| {
         let tag = &caps[0];
@@ -372,16 +395,22 @@ pub fn clean_article_html(raw_html: &str) -> String {
         String::new()
     });
     let with_target_blank = RE_EXTERNAL_ANCHOR.replace_all(&without_bad_iframes, |caps: &regex::Captures| {
-        let attrs = &caps[1];
-        if RE_HAS_TARGET.is_match(attrs) {
-            caps[0].to_string()
-        } else {
-            format!(r#"<a{} target="_blank">"#, attrs)
+        let mut attrs = caps[1].to_string();
+        if !RE_HAS_TARGET.is_match(&attrs) {
+            attrs.push_str(r#" target="_blank""#);
         }
+        if !RE_HAS_REL.is_match(&attrs) {
+            attrs.push_str(r#" rel="noopener noreferrer""#);
+        }
+        format!("<a{attrs}>")
     });
     let without_avatars = RE_SUBSTACK_AVATAR_IMG.replace_all(&with_target_blank, "");
     let without_masthead = RE_SUBSTACK_MASTHEAD_H1.replace_all(&without_avatars, "");
-    deduplicate_html_caption_blocks(without_masthead.trim())
+    let without_signin_li = RE_VENDOR_SIGNIN_LI.replace_all(&without_masthead, "");
+    let without_signin_a = RE_VENDOR_SIGNIN_LINK.replace_all(&without_signin_li, "");
+    let without_ready_cta = RE_VENDOR_READY_CTA.replace_all(&without_signin_a, "");
+    let without_demo_a = RE_VENDOR_DEMO_LINK.replace_all(&without_ready_cta, "");
+    deduplicate_html_caption_blocks(without_demo_a.trim())
 }
 
 fn node_contains_media_or_link(node: ego_tree::NodeRef<'_, scraper::Node>) -> bool {
@@ -611,7 +640,10 @@ pub fn clean_article_markdown(raw_md: &str) -> String {
     let stripped = RE_JINA_HEADERS.replace_all(&with_tables, "");
     let without_reg_ad = RE_REG_AD_PREFIX.replace_all(&stripped, "");
     let without_ars_ctrl = RE_ARS_STORY_SETTINGS.replace_all(&without_reg_ad, "");
-    let collapsed = RE_EXCESS_NEWLINES.replace_all(without_ars_ctrl.trim(), "\n\n");
+    let without_md_signin = RE_MD_VENDOR_SIGNIN.replace_all(&without_ars_ctrl, "");
+    let without_md_ready = RE_MD_VENDOR_READY_CTA.replace_all(&without_md_signin, "");
+    let without_md_demo = RE_MD_VENDOR_DEMO.replace_all(&without_md_ready, "");
+    let collapsed = RE_EXCESS_NEWLINES.replace_all(without_md_demo.trim(), "\n\n");
     let without_front_matter = strip_leading_front_matter_noise(&collapsed);
     deduplicate_consecutive_blocks(&without_front_matter)
 }
@@ -865,5 +897,22 @@ mod tests {
         ));
         assert!(!is_non_english_title("Review: With Dune Part III, we have a sci-fi trilogy"));
         assert!(!is_non_english_title("🍿 Netflix: Café résumé naïve"));
+    }
+
+    #[test]
+    fn strips_vendor_sign_in_and_get_a_demo_chrome() {
+        let wiz_html = r#"<div><div><ul><li><a href="https://app.wiz.io/login" target="_blank">Sign in</a></li></ul><a href="/demo?cta_source=blog&amp;cta_placement=nav">Get a demo</a></div><article><p>Wiz Research collaborated with Google DeepMind on Gemini Titanium.</p></article><div><h2>Ready to see Wiz in action?</h2><a href="/demo">Get a demo</a><a href="/demo"><span>Get a demo</span><span></span></a></div></div>"#;
+        let clean_html = clean_article_html(wiz_html);
+        assert!(clean_html.contains("Wiz Research collaborated with Google DeepMind"));
+        assert!(!clean_html.to_ascii_lowercase().contains("sign in"));
+        assert!(!clean_html.to_ascii_lowercase().contains("get a demo"));
+        assert!(!clean_html.to_ascii_lowercase().contains("ready to see wiz in action"));
+
+        let wiz_md = "- [Sign in](https://app.wiz.io/login)\n [Get a demo](/demo?cta_source=blog&cta_placement=nav)\n\nWiz Research collaborated with Google DeepMind on Gemini Titanium.\n\n## Ready to see Wiz in action?\n\n[Get a demo](/demo)  [Get a demo](/demo)";
+        let clean_md = clean_article_markdown(wiz_md);
+        assert!(clean_md.contains("Wiz Research collaborated with Google DeepMind"));
+        assert!(!clean_md.to_ascii_lowercase().contains("sign in"));
+        assert!(!clean_md.to_ascii_lowercase().contains("get a demo"));
+        assert!(!clean_md.to_ascii_lowercase().contains("ready to see wiz in action"));
     }
 }

@@ -1,21 +1,82 @@
 use crate::db::SynapseDb;
-use crate::extractor::extract_from_html;
+use crate::extractor::fetch_and_extract_article;
 use crate::feed_parser::{classify_http_feed_response, FeedFetchOutcome};
 use crate::logger::write_log;
-use crate::ssrf::{safe_fetch, safe_fetch_article};
+use crate::ssrf::{safe_fetch, SafeFetchResponse, SsrfError};
 use chrono::Utc;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, IF_MODIFIED_SINCE, IF_NONE_MATCH};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{RwLock, Semaphore};
 
 const RSS_CADENCE_SECS: i64 = 25 * 60;
 const YOUTUBE_CADENCE_SECS: i64 = 2 * 60 * 60;
-const YOUTUBE_POOL_CONCURRENCY: usize = 2;
-const YOUTUBE_POLITE_DELAY_MS: u64 = 350;
+const YOUTUBE_POOL_CONCURRENCY: usize = 1;
+const YOUTUBE_POLITE_DELAY_MS: u64 = 750;
+const MAX_YOUTUBE_PER_TICK: usize = 18;
+const FEED_FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+const FEED_RETRY_BACKOFFS_MS: [u64; 2] = [1200, 3000];
+
+pub fn is_retryable_http_status(status: u16) -> bool {
+    matches!(status, 502 | 503 | 504)
+}
+
+pub fn is_retryable_ssrf_error(err: &SsrfError) -> bool {
+    matches!(err, SsrfError::HttpError(_) | SsrfError::DnsFailed(_, _))
+}
+
+async fn fetch_feed_with_retry(
+    target_url: &str,
+    headers: &HeaderMap,
+) -> Result<SafeFetchResponse, SsrfError> {
+    let max_attempts = FEED_RETRY_BACKOFFS_MS.len() + 1;
+    for attempt in 0..max_attempts {
+        match safe_fetch(target_url, Some(headers.clone()), 5, FEED_FETCH_TIMEOUT).await {
+            Ok(resp) => {
+                if is_retryable_http_status(resp.status) && attempt < FEED_RETRY_BACKOFFS_MS.len() {
+                    let jitter = (attempt as u64 + 1) * 173 % 400;
+                    tokio::time::sleep(Duration::from_millis(
+                        FEED_RETRY_BACKOFFS_MS[attempt] + jitter,
+                    ))
+                    .await;
+                    continue;
+                }
+                return Ok(resp);
+            }
+            Err(err) => {
+                if is_retryable_ssrf_error(&err) && attempt < FEED_RETRY_BACKOFFS_MS.len() {
+                    let jitter = (attempt as u64 + 1) * 211 % 400;
+                    tokio::time::sleep(Duration::from_millis(
+                        FEED_RETRY_BACKOFFS_MS[attempt] + jitter,
+                    ))
+                    .await;
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    unreachable!("loop always returns on final attempt")
+}
+
+/// Selects at most `max_per_tick` due YouTube feeds, prioritizing never-fetched and oldest-fetched
+/// feeds first so polling spreads smoothly across ticks instead of bursting all 90 feeds at once.
+pub fn select_youtube_feeds_for_tick(
+    mut due_yt: Vec<crate::db::FeedRecord>,
+    max_per_tick: usize,
+) -> (Vec<crate::db::FeedRecord>, usize) {
+    due_yt.sort_by_key(|f| f.last_fetched_at.unwrap_or(i64::MIN));
+    if due_yt.len() <= max_per_tick {
+        return (due_yt, 0);
+    }
+    let deferred = due_yt.len() - max_per_tick;
+    due_yt.truncate(max_per_tick);
+    (due_yt, deferred)
+}
 
 pub fn is_youtube_feed(feed_type: &str, feed_url: &str) -> bool {
     feed_type.eq_ignore_ascii_case("youtube")
@@ -158,7 +219,8 @@ pub async fn sync_single_feed(db: SynapseDb, feed_id: String) -> SyncFeedResult 
         }
     }
 
-    let fetched = match safe_fetch(&target_url, Some(headers), 5, Duration::from_secs(15)).await {
+    let is_yt = is_youtube_feed(&feed.feed_type, &feed.feed_url);
+    let fetched = match fetch_feed_with_retry(&target_url, &headers).await {
         Ok(resp) => resp,
         Err(e) => {
             let msg = e.to_string();
@@ -174,6 +236,19 @@ pub async fn sync_single_feed(db: SynapseDb, feed_id: String) -> SyncFeedResult 
             };
         }
     };
+
+    // Soft-defer YouTube HTTP 503 after retries so transient rate limits never poison error logs
+    if is_yt && fetched.status == 503 {
+        return SyncFeedResult {
+            feed_id,
+            title: feed.title,
+            healthy: true,
+            status: "deferred".to_string(),
+            new_items_count: 0,
+            duration_ms: started.elapsed().as_millis() as u64,
+            error: None,
+        };
+    }
 
     let etag = fetched
         .headers
@@ -347,14 +422,7 @@ async fn hydrate_pending_items_for_feed(db: &SynapseDb, feed_id: &str, limit: us
             let Ok(_permit) = permit_sem.acquire_owned().await else {
                 return (item_id, None);
             };
-            let extracted = match safe_fetch_article(&url, 5, Duration::from_secs(12)).await {
-                Ok(resp) if (200..300).contains(&resp.status) => {
-                    let html = String::from_utf8_lossy(&resp.body);
-                    extract_from_html(&html, Some(&resp.final_url))
-                        .filter(|e| e.content_markdown.chars().count() >= 120)
-                }
-                _ => None,
-            };
+            let extracted = fetch_and_extract_article(&url).await;
             (item_id, extracted)
         });
     }
@@ -400,10 +468,14 @@ async fn sync_feeds_dual_pool(
 
     let rss_sem = Arc::new(Semaphore::new(rss_concurrency.clamp(1, 8)));
     let yt_sem = Arc::new(Semaphore::new(YOUTUBE_POOL_CONCURRENCY));
+    let yt_circuit_open = Arc::new(AtomicBool::new(false));
     let mut handles = Vec::with_capacity(total_feeds);
     let mut skipped_fresh = 0usize;
+    let mut deferred_yt = 0usize;
     let mut rss_polled = 0usize;
     let mut yt_polled = 0usize;
+    let mut due_rss_feeds = Vec::new();
+    let mut due_yt_feeds = Vec::new();
 
     for feed in feeds {
         let is_yt = is_youtube_feed(&feed.feed_type, &feed.feed_url);
@@ -411,24 +483,56 @@ async fn sync_feeds_dual_pool(
             skipped_fresh += 1;
             continue;
         }
-
         if is_yt {
-            yt_polled += 1;
+            due_yt_feeds.push(feed);
         } else {
-            rss_polled += 1;
+            due_rss_feeds.push(feed);
         }
+    }
 
-        let sem_clone = if is_yt {
-            yt_sem.clone()
-        } else {
-            rss_sem.clone()
-        };
+    let selected_yt = if force_all {
+        due_yt_feeds
+    } else {
+        let (sel, def) = select_youtube_feeds_for_tick(due_yt_feeds, MAX_YOUTUBE_PER_TICK);
+        deferred_yt += def;
+        sel
+    };
+
+    for feed in due_rss_feeds {
+        rss_polled += 1;
+        let sem_clone = rss_sem.clone();
         let db_clone = db.clone();
         let fid = feed.id;
         handles.push(tokio::spawn(async move {
             let _permit = sem_clone.acquire_owned().await.ok();
+            sync_single_feed(db_clone, fid).await
+        }));
+    }
+
+    for feed in selected_yt {
+        yt_polled += 1;
+        let sem_clone = yt_sem.clone();
+        let breaker = yt_circuit_open.clone();
+        let db_clone = db.clone();
+        let fid = feed.id;
+        let ftitle = feed.title;
+        handles.push(tokio::spawn(async move {
+            let _permit = sem_clone.acquire_owned().await.ok();
+            if breaker.load(Ordering::Relaxed) {
+                return SyncFeedResult {
+                    feed_id: fid,
+                    title: ftitle,
+                    healthy: true,
+                    status: "deferred".to_string(),
+                    new_items_count: 0,
+                    duration_ms: 0,
+                    error: None,
+                };
+            }
             let res = sync_single_feed(db_clone, fid).await;
-            if is_yt {
+            if res.status == "deferred" {
+                breaker.store(true, Ordering::Relaxed);
+            } else {
                 let delay = if res.status == "not_modified" {
                     YOUTUBE_POLITE_DELAY_MS / 2
                 } else {
@@ -440,7 +544,7 @@ async fn sync_feeds_dual_pool(
         }));
     }
 
-    let mut healthy_count = skipped_fresh;
+    let mut healthy_count = skipped_fresh + deferred_yt;
     let mut error_count = 0usize;
     let mut new_articles_total = 0usize;
     let mut error_buckets: HashMap<String, usize> = HashMap::new();
@@ -610,5 +714,50 @@ mod tests {
         assert!(is_feed_due(true, Some(now - 121 * 60), now));
         // Never fetched is always due
         assert!(is_feed_due(true, None, now));
+    }
+
+    #[test]
+    fn youtube_tick_cap_selects_oldest_and_retry_predicate_is_selective() {
+        let mk_feed = |id: &str, ts: Option<i64>| crate::db::FeedRecord {
+            id: id.to_string(),
+            title: id.to_string(),
+            feed_url: format!("https://www.youtube.com/feeds/videos.xml?channel_id={id}"),
+            site_url: None,
+            category: "YouTube".to_string(),
+            feed_type: "youtube".to_string(),
+            editorial_type: "independent".to_string(),
+            auto_full_fetch: false,
+            is_muted: false,
+            is_audit_whitelisted: false,
+            etag: None,
+            last_modified: None,
+            last_fetched_at: ts,
+            error_count: 0,
+            last_error: None,
+            created_at: 0,
+        };
+        let due = vec![
+            mk_feed("recent", Some(200)),
+            mk_feed("never", None),
+            mk_feed("oldest", Some(100)),
+            mk_feed("mid", Some(150)),
+        ];
+        let (selected, deferred) = select_youtube_feeds_for_tick(due, 2);
+        assert_eq!(deferred, 2);
+        assert_eq!(selected[0].id, "never");
+        assert_eq!(selected[1].id, "oldest");
+
+        assert!(is_retryable_http_status(502));
+        assert!(is_retryable_http_status(503));
+        assert!(is_retryable_http_status(504));
+        assert!(!is_retryable_http_status(403));
+        assert!(!is_retryable_http_status(404));
+
+        assert!(is_retryable_ssrf_error(&SsrfError::HttpError("reset".to_string())));
+        assert!(is_retryable_ssrf_error(&SsrfError::DnsFailed(
+            "example.com".to_string(),
+            "timeout".to_string()
+        )));
+        assert!(!is_retryable_ssrf_error(&SsrfError::BlockedIp("127.0.0.1".to_string())));
     }
 }

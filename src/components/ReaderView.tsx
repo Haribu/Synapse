@@ -347,20 +347,10 @@ export function ReaderView({
 
     const anchor = target.closest("a");
     if (anchor && anchor.href && /^https?:\/\//i.test(anchor.href)) {
-      if (!anchor.target) {
-        anchor.target = "_blank";
-      }
-      if (!anchor.rel) {
-        anchor.rel = "noopener noreferrer";
-      }
-      const isStandalonePwa =
-        typeof window !== "undefined" &&
-        window.matchMedia &&
-        window.matchMedia("(display-mode: standalone)").matches;
-      if (isStandalonePwa) {
-        e.preventDefault();
-        window.open(anchor.href, "_blank", "noopener,noreferrer");
-      }
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      // Allow native anchor navigation on all platforms including Android/iOS standalone PWAs,
+      // where e.preventDefault() + window.open(..., "noopener,noreferrer") is often suppressed.
     }
   };
 

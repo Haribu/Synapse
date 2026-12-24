@@ -1,6 +1,6 @@
 use crate::api::AppState;
 use crate::backup::{create_database_backup, default_backup_dir, list_backups, verify_live_integrity};
-use crate::cleaner::{clean_article_html, strip_inline_css_and_scripts};
+use crate::cleaner::{clean_article_html, clean_article_markdown, strip_inline_css_and_scripts};
 use crate::db::SynapseDb;
 use crate::logger::{get_recent_logs, write_log};
 use crate::opml::{export_opml, parse_opml};
@@ -1088,26 +1088,29 @@ async fn post_admin_rehydrate(
             Ok(c) => c,
             Err(e) => return err_500(e),
         };
-        let rows: Vec<(String, Option<String>, Option<String>)> = conn
+        let rows: Vec<(String, Option<String>, Option<String>, Option<String>)> = conn
             .prepare(
-                "SELECT id, snippet, full_content_html FROM feed_items WHERE coalesce(published_at, created_at) >= ?1 ORDER BY created_at DESC LIMIT ?2",
+                "SELECT id, snippet, full_content_html, full_content_markdown FROM feed_items WHERE coalesce(published_at, created_at) >= ?1 ORDER BY created_at DESC LIMIT ?2",
             )
             .and_then(|mut s| {
-                let m = s.query_map(params![cutoff, limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+                let m = s.query_map(params![cutoff, limit], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })?;
                 Ok(m.filter_map(Result::ok).collect())
             })
             .unwrap_or_default();
 
         let scanned = rows.len();
         let mut cleaned = 0usize;
-        for (id, snippet, html) in rows {
+        for (id, snippet, html, md) in rows {
             let new_snippet = snippet.as_deref().map(strip_inline_css_and_scripts);
             let new_html = html.as_deref().map(clean_article_html);
-            if (new_snippet != snippet || new_html != html)
+            let new_md = md.as_deref().map(clean_article_markdown);
+            if (new_snippet != snippet || new_html != html || new_md != md)
                 && conn
                     .execute(
-                        "UPDATE feed_items SET snippet = ?1, full_content_html = ?2 WHERE id = ?3",
-                        params![new_snippet, new_html, id],
+                        "UPDATE feed_items SET snippet = ?1, full_content_html = ?2, full_content_markdown = ?3 WHERE id = ?4",
+                        params![new_snippet, new_html, new_md, id],
                     )
                     .is_ok()
             {

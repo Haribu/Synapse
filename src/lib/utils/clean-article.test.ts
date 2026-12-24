@@ -911,4 +911,45 @@ _Foreign Affairs_[reported](https://www.foreignaffairs.com/1)earlier today.`;
     expect(repairedNcsc).not.toContain('referrerpolicy=">');
     expect(repairedNcsc).not.toContain('"&gt;');
   });
+
+  it("strips Wiz / vendor Sign in and Get a demo navigation and footer CTA blocks (Bug 21/12/2026 - Gemini Titanium)", () => {
+    const rawHtml = `<div><div><div><ul><li><a href="https://app.wiz.io/login" rel="noopener noreferrer" target="_blank">Sign in</a></li></ul><a href="/demo?cta_source=blog&amp;cta_page=/blog/ai-cyber-incident-trends-data&amp;cta_placement=nav" rel="noopener noreferrer">Get a demo</a></div></div><article><p>Wiz Research collaborated with Google DeepMind to train Gemini Titanium, a frontier cybersecurity model.</p></article><div><h2>Ready to see Wiz in action?</h2><a href="/demo" rel="noopener noreferrer">Get a demo</a><a href="/demo" rel="noopener noreferrer"><span>Get a demo</span><span></span></a></div></div>`;
+    const cleanedHtml = cleanArticleHtml(
+      rawHtml,
+      "Collaborating with Google DeepMind on Gemini Titanium, a frontier cybersecurity model"
+    );
+    expect(cleanedHtml).toContain("Wiz Research collaborated with Google DeepMind");
+    expect(cleanedHtml.toLowerCase()).not.toContain("sign in");
+    expect(cleanedHtml.toLowerCase()).not.toContain("get a demo");
+    expect(cleanedHtml.toLowerCase()).not.toContain("ready to see wiz in action");
+
+    const rawMd = `- [Sign in](https://app.wiz.io/login)
+ [Get a demo](/demo?cta_source=blog&cta_page=/blog/ai-cyber-incident-trends-data&cta_placement=nav)
+
+Wiz Research collaborated with Google DeepMind to train Gemini Titanium, a frontier cybersecurity model.
+
+## Ready to see Wiz in action?
+
+[Get a demo](/demo)  [Get a demo](/demo)`;
+    const cleanedMd = cleanArticleMarkdown(
+      rawMd,
+      "Collaborating with Google DeepMind on Gemini Titanium, a frontier cybersecurity model"
+    );
+    expect(cleanedMd).toContain("Wiz Research collaborated with Google DeepMind");
+    expect(cleanedMd.toLowerCase()).not.toContain("sign in");
+    expect(cleanedMd.toLowerCase()).not.toContain("get a demo");
+    expect(cleanedMd.toLowerCase()).not.toContain("ready to see wiz in action");
+  });
+
+  it("preserves external links with target=_blank and rel=noopener noreferrer (Bug 23/12/2026 - Wednesday assorted links)", () => {
+    const rawHtml = `<p>1. <a href="https://www.journals.uchicago.edu/doi/abs/10.1086/745464">Does using AI in recruitment favor women?</a></p>
+<p>2. <a href='https://cepr.org/voxeu/columns/tariffs-investment-and-missing-trade-collapse'>Tariffs and the missing trade collapse?</a></p>`;
+    const cleaned = cleanArticleHtml(rawHtml, "Wednesday assorted links");
+    expect(cleaned).toContain(
+      '<a href="https://www.journals.uchicago.edu/doi/abs/10.1086/745464" target="_blank" rel="noopener noreferrer">Does using AI in recruitment favor women?</a>'
+    );
+    expect(cleaned).toContain(
+      '<a href="https://cepr.org/voxeu/columns/tariffs-investment-and-missing-trade-collapse" target="_blank" rel="noopener noreferrer">Tariffs and the missing trade collapse?</a>'
+    );
+  });
 });
