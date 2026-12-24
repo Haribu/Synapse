@@ -55,6 +55,15 @@ static RE_JINA_HEADERS: Lazy<Regex> = Lazy::new(|| {
 });
 static RE_REG_AD_PREFIX: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?im)^\s*REG\s+AD\s*").unwrap());
+static RE_REG_AD_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<(?:p|div|span)\b[^>]*>\s*REG\s+AD\s*</(?:p|div|span)>"#).unwrap()
+});
+static RE_MEDIUM_IMG_CAPTION_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<(?:p|div|span|figcaption)\b[^>]*>\s*Press\s+enter\s+or\s+click\s+to\s+view\s+image\s+in\s+full\s+size\s*</(?:p|div|span|figcaption)>"#).unwrap()
+});
+static RE_LEADING_TITLE_H12_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<h[12]\b[^>]*>([\s\S]{1,400}?)</h[12]>"#).unwrap()
+});
 static RE_ARS_STORY_SETTINGS: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?is)Story text\s+Size\s+Width[\s\S]{0,220}?(?:Learn more\]\([^)]+\)|Subscribers only)\s*").unwrap()
 });
@@ -102,7 +111,7 @@ static RE_LEADING_MEDIUM_NAV_HTML: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?is)^(?:<div[^>]*>\s*)*<a\b[^>]*href\s*=\s*["']/sitemap/sitemap\.xml["'][^>]*>.*?</a>[\s\S]{0,1800}?<a\b[^>]*>[^<]*Write[^<]*</a>"#).unwrap()
 });
 static RE_LEADING_CP_FILTER_YEAR_HTML: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*FILTER\s+BY\s+YEAR\s*</h[1-6]>\s*<ul\b[^>]*>[\s\S]{0,2000}?</ul>"#).unwrap()
+    Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*FILTER\s+BY\s+YEAR\s*</h[1-6]>(?:\s*</div>)*\s*<ul\b[^>]*>[\s\S]{0,2000}?</ul>"#).unwrap()
 });
 static RE_LEADING_SECURELIST_AUTHORS_HTML: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?is)<p\b[^>]*>\s*Authors\s*</p>\s*<ul\b[^>]*>[\s\S]{0,2500}?avatar_default_[\s\S]{0,1200}?</ul>"#).unwrap()
@@ -555,7 +564,9 @@ pub fn clean_article_html_with_context(
     let without_cp_filter = RE_LEADING_CP_FILTER_YEAR_HTML.replace_all(&deduped, "");
     let without_sl_authors = RE_LEADING_SECURELIST_AUTHORS_HTML.replace_all(&without_cp_filter, "");
     let without_medium_head = RE_LEADING_MEDIUM_NAV_HTML.replace(&without_sl_authors, "");
-    let unproxied = rewrite_image_proxy_urls(&without_medium_head, base_url);
+    let without_reg_ad = RE_REG_AD_HTML.replace_all(&without_medium_head, "");
+    let without_med_caption = RE_MEDIUM_IMG_CAPTION_HTML.replace_all(&without_reg_ad, "");
+    let unproxied = rewrite_image_proxy_urls(&without_med_caption, base_url);
     let without_trailing_comments = strip_trailing_comments_html(&unproxied);
     let without_tail_noise = strip_tail_noise_html(&without_trailing_comments);
     let without_leading_sponsored = strip_leading_sponsored_block_html(&without_tail_noise);
@@ -852,7 +863,9 @@ fn is_leading_action_or_meta_text(text: &str) -> bool {
     let lower = trimmed.to_ascii_lowercase();
     if matches!(
         lower.as_str(),
-        "share"
+        "--"
+            | "—"
+            | "share"
             | "print"
             | "save"
             | "listen"
@@ -879,7 +892,7 @@ fn is_leading_action_or_meta_text(text: &str) -> bool {
     ) {
         return true;
     }
-    if lower.ends_with("min read") && lower.len() <= 20 {
+    if lower.contains("min read") && lower.len() <= 45 {
         return true;
     }
     if lower.starts_with("published ") && lower.contains("utc") && lower.len() <= 60 {
@@ -1068,10 +1081,15 @@ fn prune_leading_chrome_children(
                     let has_non_logo_img = child.descendants().any(|d| {
                         matches!(d.value(), scraper::Node::Element(e) if e.name() == "img")
                     }) && !has_logo_img;
+                    let has_tag_href = el
+                        .attr("href")
+                        .map(|h| h.to_ascii_lowercase().contains("/tag/"))
+                        .unwrap_or(false);
                     if has_logo_img
                         || (!has_non_logo_img
                             && (is_leading_action_or_meta_text(&txt)
-                                || is_leading_category_tag(&txt)))
+                                || is_leading_category_tag(&txt)
+                                || (has_tag_href && txt.len() <= 40)))
                     {
                         continue;
                     }
@@ -1095,6 +1113,7 @@ fn prune_leading_chrome_children(
                         if is_leading_action_or_meta_text(&txt)
                             || is_leading_cookie_banner(&txt)
                             || is_leading_category_tag(&txt)
+                            || (tag == "p" && is_duplicated_author_byline(&txt))
                             || (tag == "p" && txt_lower.contains("rate limits and terms apply"))
                             || (tag == "p" && has_link && txt_lower.starts_with("try ") && txt.len() <= 45)
                         {
@@ -1138,9 +1157,39 @@ fn strip_leading_chrome_html(html: &str, expected_title: Option<&str>) -> String
     let exp_norm = expected_title
         .map(normalize_title_key)
         .filter(|s| !s.is_empty());
-    let frag = scraper::Html::parse_fragment(html);
+    let working_owned;
+    let working: &str = if let Some(exp) = exp_norm.as_deref() {
+        if exp.len() >= 8 {
+            let mut cut_end: Option<usize> = None;
+            for caps in RE_LEADING_TITLE_H12_HTML.captures_iter(html) {
+                let m = caps.get(0).unwrap();
+                if m.start() > 2200 {
+                    break;
+                }
+                let inner_plain = RE_HTML_TAG_ANY.replace_all(&caps[1], " ");
+                if normalize_title_key(&inner_plain) == exp {
+                    let after_plain = RE_HTML_TAG_ANY.replace_all(&html[m.end()..], " ");
+                    if after_plain.split_whitespace().count() >= 40 {
+                        cut_end = Some(m.end());
+                    }
+                    break;
+                }
+            }
+            if let Some(end_idx) = cut_end {
+                working_owned = html[end_idx..].to_string();
+                &working_owned
+            } else {
+                html
+            }
+        } else {
+            html
+        }
+    } else {
+        html
+    };
+    let frag = scraper::Html::parse_fragment(working);
     let mut stopped = false;
-    let mut out = String::with_capacity(html.len());
+    let mut out = String::with_capacity(working.len());
     prune_leading_chrome_children(*frag.root_element(), exp_norm.as_deref(), &mut stopped, &mut out);
     let trimmed = out.trim();
     // Safety fallback: never wipe out an entire short article
@@ -1814,5 +1863,41 @@ mod tests {
         let oc_clean = clean_article_html(&onlycfo);
         assert!(!oc_clean.contains("Brought to you by"));
         assert!(oc_clean.contains("real GTM budget analysis"));
+    }
+
+    #[test]
+    fn strips_v229_reg_ad_tag_links_medium_masthead_captions_and_cp_filter() {
+        let filler = "This is substantive prose text repeated enough times to easily exceed forty words so duplicate title stripping and tail rules trigger safely without ever dropping real article content. ".repeat(4);
+
+        // 1. Inline REG AD + leading /tag/ link + duplicated <p> author byline
+        let reg_html = format!(
+            r#"<a href="https://www.theregister.com/tag/saas">saas</a><p>Carly Page <a href="https://www.theregister.com/author/carly-page">Carly Page</a></p><p>Italy's competition watchdog has opened investigations.</p><p>REG AD</p><p>{filler}</p>"#
+        );
+        let reg_clean = clean_article_html_with_title(&reg_html, Some("Italy probes Google and Microsoft"));
+        assert!(!reg_clean.contains(">saas<"));
+        assert!(!reg_clean.contains("Carly Page"));
+        assert!(!reg_clean.contains("REG AD"));
+        assert!(reg_clean.contains("Italy's competition watchdog"));
+
+        // 2. Medium masthead before duplicate <h1>, glued min read/date, "--", and image caption
+        let med_html = format!(
+            r#"<div><a href="https://detect.fyi">Detect FYI</a><p>Threat Detection Engineering</p><a href="https://medium.com/tag/ai">Artificial Intelligence</a><h1>When AI Joins the Intrusion Chain</h1><p>42 min readNov 22, 2026</p><p>--</p><p>{filler}</p><figcaption>Press enter or click to view image in full size</figcaption></div>"#
+        );
+        let med_clean = clean_article_html_with_title(&med_html, Some("When AI Joins the Intrusion Chain"));
+        assert!(!med_clean.contains("Threat Detection Engineering"));
+        assert!(!med_clean.contains("Artificial Intelligence"));
+        assert!(!med_clean.contains("42 min readNov 22, 2026"));
+        assert!(!med_clean.contains("<p>--</p>"));
+        assert!(!med_clean.contains("Press enter or click to view image in full size"));
+        assert!(med_clean.contains("substantive prose text"));
+
+        // 3. Check Point FILTER BY YEAR with intervening </div>
+        let cp_html = format!(
+            r#"<div><h2>FILTER BY YEAR</h2></div><ul><li><a href="/2026">2026</a></li><li><a href="/2025">2025</a></li></ul><p>{filler}</p>"#
+        );
+        let cp_clean = clean_article_html(&cp_html);
+        assert!(!cp_clean.contains("FILTER BY YEAR"));
+        assert!(!cp_clean.contains(">2025<"));
+        assert!(cp_clean.contains("substantive prose text"));
     }
 }

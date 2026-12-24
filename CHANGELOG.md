@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.9] - 2026-12-24
+
+### Added
+- **Overnight Local-LLM Hygiene Audit (`scripts/overnight-hygiene-audit.ts`):** Resumable Ollama (`qwen2.5:7b`) hygiene audit across the last 1,000 non-YouTube RSS articles with head/tail/image/mid-body ad scanning and periodic Markdown summary generation.
+
+### Fixed
+- **Inline `REG AD`, Leading `/tag/` Links & Duplicated `<p>` Bylines (`rust-engine/src/cleaner.rs`):** Strip `<p|div|span>REG AD</p|div|span>` anywhere in HTML, skip short leading `<a href=".../tag/...">` links (e.g., The Register `saas`), and skip duplicated author bylines inside leading `<p>` blocks (e.g., `Carly Page Carly Page`).
+- **Medium Image Captions, Read-Time Glue & Mastheads (`rust-engine/src/cleaner.rs`):** Strip `Press enter or click to view image in full size` captions anywhere in HTML, treat `--`, `—`, and short glued `min read` lines (e.g., `42 min readNov 22, 2026`) as leading meta chrome, and strip publication mastheads/topic links appearing before a duplicate `<h1>`/`<h2>` matching `expected_title` (when >= 40 words remain).
+- **Check Point `FILTER BY YEAR` with Intervening `</div>` (`rust-engine/src/cleaner.rs`):** Allow optional `</div>` closing tags between the `FILTER BY YEAR` heading and its year list `<ul>`.
+
 ## [2.2.8] - 2026-12-24
 
 ### Added
