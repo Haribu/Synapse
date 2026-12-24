@@ -92,6 +92,21 @@ static RE_MD_VENDOR_DEMO: Lazy<Regex> = Lazy::new(|| {
 static RE_MD_VENDOR_READY_CTA: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?im)^[ \t]*#{1,6}[ \t]+ready\s+to\s+see\s+[^\n]{1,60}\s+in\s+action\??[ \t]*$\n?").unwrap()
 });
+static RE_IMAGE_PROXY_SRC: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)\bsrc\s*=\s*["']/_image\?href=([^"'&]+)(?:&[^"']*)?["']"#).unwrap()
+});
+static RE_LEADING_SPONSORED_HEADING_HTML: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?is)<h[1-6]\b[^>]*>[\s\S]{0,450}?</h[1-6]>"#).unwrap());
+static RE_ANCHOR_HREF: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?i)\bhref\s*=\s*["']([^"']+)["']"#).unwrap());
+static RE_TRAILING_COMMENTS_HTML: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*comments\s*</h[1-6]>[\s\S]*$"#).unwrap());
+static RE_MD_COMMENT_PERMALINK: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?im)^[ \t]*\[#\]\([^)\n]*commentID=[^)\n]*\)[ \t]*$\n?"#).unwrap()
+});
+static RE_MD_TRAILING_COMMENTS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?im)(?:^|\n)(?:[-*][ \t]+\[print\]\([^)\n]+\)\s*\n+)?#{1,6}[ \t]+comments[ \t]*\n[\s\S]*$"#).unwrap()
+});
 static RE_MR_MENU_HTML: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?is)<ul\b[^>]*>(?:\s*<li\b[^>]*>[\s\S]{0,300}?</li>){1,20}\s*</ul>").unwrap()
 });
@@ -480,7 +495,209 @@ pub fn clean_article_html_with_title(raw_html: &str, expected_title: Option<&str
         }
     });
     let deduped = deduplicate_html_caption_blocks(without_srcless_imgs.trim());
-    strip_leading_chrome_html(&deduped, expected_title)
+    let unproxied = rewrite_image_proxy_urls(&deduped);
+    let without_trailing_comments = strip_trailing_comments_html(&unproxied);
+    let without_leading_sponsored = strip_leading_sponsored_block_html(&without_trailing_comments);
+    strip_leading_chrome_html(&without_leading_sponsored, expected_title)
+}
+
+fn percent_decode_basic(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn rewrite_image_proxy_urls(html: &str) -> String {
+    RE_IMAGE_PROXY_SRC
+        .replace_all(html, |caps: &regex::Captures| {
+            let decoded = percent_decode_basic(&caps[1]);
+            if decoded.starts_with("https://") || decoded.starts_with("http://") {
+                format!(r#"src="{}""#, escape_html_attr(&decoded))
+            } else {
+                caps[0].to_string()
+            }
+        })
+        .into_owned()
+}
+
+fn strip_trailing_comments_html(html: &str) -> String {
+    if let Some(m) = RE_TRAILING_COMMENTS_HTML.find(html) {
+        let prefix = &html[..m.start()];
+        let prefix_plain = RE_HTML_TAG_ANY.replace_all(prefix, " ");
+        if prefix_plain.split_whitespace().count() >= 30 {
+            return prefix.trim_end().to_string();
+        }
+    }
+    html.to_string()
+}
+
+fn find_balanced_close_tag(s: &str, tag: &str) -> Option<usize> {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let lower = s.to_ascii_lowercase();
+    let mut depth = 0usize;
+    let mut idx = 0usize;
+    while idx < lower.len() {
+        let next_open = lower[idx..].find(&open).map(|p| idx + p);
+        let next_close = lower[idx..].find(&close).map(|p| idx + p);
+        match (next_open, next_close) {
+            (Some(o), Some(c)) if o < c => {
+                // Ensure the tag boundary matches `<div ` or `<div>`, not `<divider>`
+                let after = lower.as_bytes().get(o + open.len()).copied();
+                if matches!(after, Some(b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'/')) {
+                    depth += 1;
+                }
+                idx = o + open.len();
+            }
+            (_, Some(c)) => {
+                if depth == 0 {
+                    return None;
+                }
+                depth -= 1;
+                idx = c + close.len();
+                if depth == 0 {
+                    return Some(idx);
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn strip_leading_sponsored_block_html(html: &str) -> String {
+    let Some(h_match) = RE_LEADING_SPONSORED_HEADING_HTML.find_iter(html).find(|m| {
+        if m.start() > 600 {
+            return false;
+        }
+        let lower = m.as_str().to_ascii_lowercase();
+        lower.contains("(sponsored)")
+            || lower.contains("(sponsor)")
+            || lower.contains("[sponsored]")
+            || lower.contains("[sponsor]")
+    }) else {
+        return html.to_string();
+    };
+    let sponsor_href = RE_ANCHOR_HREF
+        .captures(h_match.as_str())
+        .map(|c| c[1].to_string());
+    let mut cursor = h_match.end();
+    let rest = &html[cursor..];
+    let mut offset = 0usize;
+
+    for _ in 0..6 {
+        let slice = &rest[offset..];
+        let trimmed_len = slice.len() - slice.trim_start().len();
+        offset += trimmed_len;
+        let s = &rest[offset..];
+
+        if s.starts_with("<div") || s.starts_with("<figure") {
+            let tag = if s.starts_with("<figure") { "figure" } else { "div" };
+            if let Some(end_idx) = find_balanced_close_tag(s, tag) {
+                let block = &s[..end_idx];
+                if block.contains("<img") && block.len() < 3000 {
+                    offset += block.len();
+                    continue;
+                }
+            }
+        }
+        if s.starts_with("<p") {
+            if let Some(end_rel) = s.find("</p>") {
+                let block = &s[..end_rel + 4];
+                let lower = block.to_ascii_lowercase();
+                let same_href = sponsor_href
+                    .as_deref()
+                    .map(|h| !h.is_empty() && block.contains(h))
+                    .unwrap_or(false);
+                let is_promo = lower.contains("rate limits and terms apply")
+                    || lower.contains("terms apply")
+                    || lower.contains("get started today")
+                    || lower.contains("learn more")
+                    || (lower.starts_with("<p><a ") && block.len() < 350)
+                    || (lower.contains("<img") && block.len() < 2000);
+                if same_href || is_promo {
+                    offset += block.len();
+                    continue;
+                }
+            }
+        }
+        if s.starts_with("<hr") {
+            if let Some(gt) = s.find('>') {
+                offset += gt + 1;
+            }
+        }
+        break;
+    }
+
+    cursor += offset;
+    format!("{}{}", &html[..h_match.start()], &html[cursor..])
+}
+
+fn is_leading_category_tag(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower.len() > 28 {
+        return false;
+    }
+    if lower.ends_with('.') || lower.ends_with('?') || lower.ends_with('!') {
+        return false;
+    }
+    matches!(
+        lower.as_str(),
+        "os platforms"
+            | "storage"
+            | "security"
+            | "software"
+            | "ai + ml"
+            | "ai & ml"
+            | "cloud"
+            | "networks"
+            | "hardware"
+            | "on-prem"
+            | "off-prem"
+            | "systems"
+            | "databases"
+            | "cybercrime"
+            | "patches"
+            | "virtualization"
+            | "servers"
+            | "networking"
+    )
+}
+
+fn is_duplicated_author_byline(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.len() < 10 || trimmed.len() > 160 {
+        return false;
+    }
+    let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.len() < 10 {
+        return false;
+    }
+    let chars: Vec<char> = compact.chars().collect();
+    for len in 6..=32.min(chars.len() / 2) {
+        if chars[..len]
+            .iter()
+            .zip(chars[len..len * 2].iter())
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn normalize_title_key(s: &str) -> String {
@@ -671,6 +888,15 @@ fn prune_leading_chrome_children(
             scraper::Node::Element(el) => {
                 let tag = el.name();
                 if matches!(tag, "div" | "section" | "article" | "main") {
+                    if tag == "div" {
+                        let div_text = collect_plain_text(child);
+                        let has_media_or_prose = child.descendants().any(|d| {
+                            matches!(d.value(), scraper::Node::Element(e) if matches!(e.name(), "img" | "p" | "ul" | "ol" | "figure" | "table" | "pre" | "blockquote" | "iframe"))
+                        });
+                        if !has_media_or_prose && is_duplicated_author_byline(&div_text) {
+                            continue;
+                        }
+                    }
                     let mut inner_out = String::new();
                     prune_leading_chrome_children(child, expected_title_norm, stopped, &mut inner_out);
                     if !inner_out.trim().is_empty() {
@@ -713,7 +939,9 @@ fn prune_leading_chrome_children(
                         matches!(d.value(), scraper::Node::Element(e) if e.name() == "img")
                     }) && !has_logo_img;
                     if has_logo_img
-                        || (!has_non_logo_img && is_leading_action_or_meta_text(&txt))
+                        || (!has_non_logo_img
+                            && (is_leading_action_or_meta_text(&txt)
+                                || is_leading_category_tag(&txt)))
                     {
                         continue;
                     }
@@ -730,8 +958,15 @@ fn prune_leading_chrome_children(
                         matches!(d.value(), scraper::Node::Element(e) if e.name() == "img")
                     });
                     if !has_img {
+                        let txt_lower = txt.to_ascii_lowercase();
+                        let has_link = child.descendants().any(|d| {
+                            matches!(d.value(), scraper::Node::Element(e) if e.name() == "a")
+                        });
                         if is_leading_action_or_meta_text(&txt)
                             || is_leading_cookie_banner(&txt)
+                            || is_leading_category_tag(&txt)
+                            || (tag == "p" && txt_lower.contains("rate limits and terms apply"))
+                            || (tag == "p" && has_link && txt_lower.starts_with("try ") && txt.len() <= 45)
                         {
                             continue;
                         }
@@ -1017,7 +1252,18 @@ pub fn clean_article_markdown(raw_md: &str) -> String {
     let without_md_ready = RE_MD_VENDOR_READY_CTA.replace_all(&without_md_signin, "");
     let without_md_demo = RE_MD_VENDOR_DEMO.replace_all(&without_md_ready, "");
     let without_md_mr = RE_MD_MR_MENU_LINE.replace_all(&without_md_demo, "");
-    let without_md_reg_rm = RE_REG_READ_MORE_MD.replace_all(&without_md_mr, "\n\n");
+    let without_md_comment_links = RE_MD_COMMENT_PERMALINK.replace_all(&without_md_mr, "");
+    let without_md_trailing_comments = if let Some(m) = RE_MD_TRAILING_COMMENTS.find(&without_md_comment_links) {
+        let prefix = &without_md_comment_links[..m.start()];
+        if prefix.split_whitespace().count() >= 30 {
+            prefix.trim_end().to_string()
+        } else {
+            without_md_comment_links.into_owned()
+        }
+    } else {
+        without_md_comment_links.into_owned()
+    };
+    let without_md_reg_rm = RE_REG_READ_MORE_MD.replace_all(&without_md_trailing_comments, "\n\n");
     let without_md_reg_pub = RE_REG_PUBLISHED_MD.replace_all(&without_md_reg_rm, "");
     let without_md_fa = RE_MD_FA_ACTION.replace_all(&without_md_reg_pub, "");
     let collapsed = RE_EXCESS_NEWLINES.replace_all(without_md_fa.trim(), "\n\n");
@@ -1361,5 +1607,36 @@ mod tests {
         assert!(cleaned_links.contains("Link A"));
         assert!(cleaned_links.contains("Link B"));
         assert!(cleaned_links.contains("Link C"));
+    }
+
+    #[test]
+    fn cleans_bytebytego_sponsored_cloudflare_proxy_and_register_byline() {
+        let bbg_html = r#"<article><div><h2><a href="https://go.bytebytego.com/antigravity_122226">Build with Gemini in Google Antigravity. (Sponsored)</a></h2><div><figure><a href="https://go.bytebytego.com/antigravity_122226"><div><img src="https://substackcdn.com/ad.png" alt=""></div></a></figure></div><p>Google Antigravity is made for how you ship. <em>Rate Limits and Terms apply.</em></p><p><a href="https://go.bytebytego.com/antigravity_122226">Try Google Antigravity</a></p><p>Model merging is a process by which you can create a new model by combining weights.</p></div></article>"#;
+        let bbg_clean = clean_article_html_with_title(bbg_html, Some("How To Make A Stronger Model"));
+        assert!(!bbg_clean.contains("Google Antigravity"));
+        assert!(bbg_clean.contains("Model merging is a process"));
+
+        // Orphaned ByteByteGo promo paragraphs (when heading was already removed in an earlier pass)
+        let bbg_orphan = r#"<article><div><p><span>Google Antigravity is made for how you actually ship software now. </span><em>Rate Limits and Terms apply.</em></p><p><a href="https://go.bytebytego.com/antigravity_122226">Try Google Antigravity</a></p><p>Model merging is a process by which you can create a new model by combining weights.</p></div></article>"#;
+        let bbg_orphan_clean = clean_article_html_with_title(bbg_orphan, Some("How To Make A Stronger Model"));
+        assert!(!bbg_orphan_clean.contains("Google Antigravity"));
+        assert!(bbg_orphan_clean.contains("Model merging is a process"));
+
+        let cf_html = r#"<img src="/_image?href=https%3A%2F%2Fblog.cloudflare.com%2F_emdash%2Fapi%2Fmedia%2Ffile%2Fabc.png&amp;w=1999"><p>Real article body.</p>"#;
+        let cf_clean = clean_article_html(cf_html);
+        assert!(cf_clean.contains(r#"src="https://blog.cloudflare.com/_emdash/api/media/file/abc.png""#));
+        assert!(!cf_clean.contains("/_image?href="));
+
+        let reg_html = r#"<article><div><a href="/tag/os%20platforms"><p>os platforms</p></a><p>Bliss, bloom ... or just boom</p><div><div><span>Richard Speed</span><a href="/author/richard-speed"><span>Richard</span><span>Speed</span></a><span>MICROSOFT ECOSYSTEM REPORTER</span></div></div></div><div><p>Microsoft closed out 2026 with a year-end message to Windows Insiders.</p></div></article>"#;
+        let reg_clean = clean_article_html_with_title(reg_html, Some("Microsoft summons the ghost of Windows XP"));
+        assert!(!reg_clean.contains("os platforms"));
+        assert!(!reg_clean.contains("MICROSOFT ECOSYSTEM REPORTER"));
+        assert!(reg_clean.contains("Microsoft closed out 2026"));
+
+        let reg_partner = r#"<article><div><p>storage</p><p>PARTNER CONTENT: A new center of gravity</p><div><div><span>Mrinal Kochar</span><span>Mrinal</span><span>Kochar</span><span>Senior Vice President, Engineering, Sandisk</span></div></div></div><div><p>For more than a decade, AI infrastructure design has walked a familiar path.</p></div></article>"#;
+        let reg_partner_clean = clean_article_html_with_title(reg_partner, Some("Memory-centric design"));
+        assert!(!reg_partner_clean.contains(">storage<"));
+        assert!(!reg_partner_clean.contains("MrinalKochar"));
+        assert!(reg_partner_clean.contains("For more than a decade"));
     }
 }

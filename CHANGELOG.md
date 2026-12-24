@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.7] - 2026-12-24
+
+### Fixed
+- **ByteByteGo Nested-Link `(Sponsored)` Blocks (`rust-engine/src/cleaner.rs`, `src/lib/utils/clean-article.ts`):** Strip leading `<h[1-6]>` headings containing `(Sponsored)`/`[Sponsored]` even when wrapping nested `<a>` tags, along with the following sponsor banner image wrapper and promotional/CTA `<p>` blocks (`Rate Limits and Terms apply`, `Try ...`).
+- **Cloudflare `/_image?href=...` Relative Proxy URLs (`rust-engine/src/cleaner.rs`, `src/lib/utils/clean-article.ts`):** Decode relative `/_image?href=https%3A%2F%2F...` `src` attributes back to absolute origin image URLs so hero images render cleanly instead of failing with broken-image placeholders.
+- **The Register Category Tags & Duplicated Author Bylines (`rust-engine/src/cleaner.rs`, `src/lib/utils/clean-article.ts`):** Strip leading standalone category tags (`os platforms`, `storage`, etc.) and duplicated author byline `<div>` blocks (`Richard Speed Richard Speed ...`, `Mrinal KocharMrinalKochar...`).
+- **Marginal Revolution Comment Thread Extraction (`rust-engine/src/extractor.rs`, `rust-engine/src/cleaner.rs`):** Excluded comment container classes/IDs (`comments-area`, `comment-list`, `comment-respond`, `comment-body`, etc.) before Readability scoring, stripped trailing `<h2>Comments</h2>` sections (when real body prose precedes them), and stripped Markdown comment permalink lines (`[#](...?commentID=...)`).
+
 ## [2.2.6] - 2026-12-24
 
 ### Fixed

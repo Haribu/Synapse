@@ -992,4 +992,22 @@ Actual essay about Santa.`;
     expect(cleanedMd).not.toContain("[Print](");
     expect(cleanedMd).not.toContain("[Save](");
   });
+
+  it("strips ByteByteGo nested-link sponsored blocks, decodes Cloudflare /_image proxies, and cleans Register bylines (v2.2.7)", () => {
+    const bbgHtml = `<article><div><h2><a href="https://go.bytebytego.com/antigravity_122226">Build with Gemini in Google Antigravity. (Sponsored)</a></h2><div><figure><a href="https://go.bytebytego.com/antigravity_122226"><img src="https://substackcdn.com/ad.png" alt=""></a></figure></div><p>Google Antigravity is made for how you ship. <em>Rate Limits and Terms apply.</em></p><p><a href="https://go.bytebytego.com/antigravity_122226">Try Google Antigravity</a></p><p>Model merging is a process by which you can create a new model by combining weights.</p></div></article>`;
+    const bbgClean = cleanArticleHtml(bbgHtml, "How To Make A Stronger Model");
+    expect(bbgClean).not.toContain("Google Antigravity");
+    expect(bbgClean).toContain("Model merging is a process");
+
+    const cfHtml = `<img src="/_image?href=https%3A%2F%2Fblog.cloudflare.com%2F_emdash%2Fapi%2Fmedia%2Ffile%2Fabc.png&amp;w=1999"><p>Real article body.</p>`;
+    const cfClean = cleanArticleHtml(cfHtml, "Lessons from the front lines");
+    expect(cfClean).toContain(`src="https://blog.cloudflare.com/_emdash/api/media/file/abc.png"`);
+    expect(cfClean).not.toContain("/_image?href=");
+
+    const regHtml = `<article><div><a href="/tag/os%20platforms"><p>os platforms</p></a><p>Bliss, bloom ... or just boom</p><div><div><div><div><span>Richard Speed</span><a href="/author/richard-speed"><span>Richard</span><span>Speed</span></a><span>MICROSOFT ECOSYSTEM REPORTER</span></div></div></div></div></div><div><p>Microsoft closed out 2026 with a year-end message to Windows Insiders.</p></div></article>`;
+    const regClean = cleanArticleHtml(regHtml, "Microsoft summons the ghost of Windows XP");
+    expect(regClean).not.toContain("os platforms");
+    expect(regClean).not.toContain("MICROSOFT ECOSYSTEM REPORTER");
+    expect(regClean).toContain("Microsoft closed out 2026");
+  });
 });

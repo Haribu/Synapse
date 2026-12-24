@@ -1309,6 +1309,11 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
     /<p>\s*(?:<em>)?\s*(?:Sponsored by|Presented by|This article is sponsored by|This post is brought to you by|A message from (?:our|the) sponsor:?)[\s\S]*?(?:<\/em>)?\s*<\/p>/gi,
     ""
   );
+  // Strip newsletter sponsor heading sections (including nested <a> tags like ByteByteGo "(Sponsored)" cards)
+  html = html.replace(
+    /<h[1-6][^>]*>(?:(?!<\/h[1-6]>)[\s\S]){0,300}?(?:\((?:Sponsor|Sponsored)\)|\[(?:Sponsor|Sponsored)\])(?:(?!<\/h[1-6]>)[\s\S]){0,100}?<\/h[1-6]>(?:\s*<div[^>]*>\s*<figure[^>]*>[\s\S]{0,2500}?<\/figure>\s*<\/div>|\s*<figure[^>]*>[\s\S]{0,2500}?<\/figure>)*(?:\s*<p[^>]*>(?:(?!<\/p>)[\s\S]){0,1200}?(?:Rate Limits and Terms apply|Terms apply|Get started today|Learn more|<a\b[\s\S]{0,200}?<\/a>)[\s\S]*?<\/p>){0,3}(?:\s*<hr\s*\/?>)?/gi,
+    ""
+  );
   // Strip newsletter sponsor heading sections (e.g. tl;dr sec, Beehiiv, Substack) up to the next heading or horizontal rule
   html = html.replace(
     /<h[1-6][^>]*>(?:<(?:strong|b|em|i|span)[^>]*>)?[^a-zA-Z0-9<]*(?:Sponsors?|Sponsored|Sponsored Content|Sponsored Post|Sponsored by|Partner Content|Partner Perspective|Partner Spotlight|A Message From Our Sponsor|Featured Sponsor|Today[’']s Sponsor|This Week[’']s Sponsor|Newsletter Sponsor)\b[^<]*(?:<\/(?:strong|b|em|i|span)>)?<\/h[1-6]>[\s\S]*?(?=<h[1-6]\b|<hr\b|$)/gi,
@@ -1567,10 +1572,38 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
     ""
   );
 
-  // 9i-7. Strip ByteByteGo leading sponsored cards and Foreign Affairs top dates
+  // 9i-7. Decode relative /_image?href=... proxy URLs (Cloudflare blog), strip ByteByteGo leading sponsored cards,
+  // strip The Register leading category tags + duplicated author bylines, and Foreign Affairs top dates
   html = html.replace(
-    /<h[1-6][^>]*>[^<]*\(Sponsored\)[^<]*<\/h[1-6]>[\s\S]*?(?:<p>\s*<\/p>|<hr\s*\/?>)/gi,
+    /\bsrc=["']\/_image\?href=([^"'&]+)(?:&[^"']*)?["']/gi,
+    (full, encodedHref) => {
+      try {
+        const decoded = decodeURIComponent(encodedHref);
+        if (/^https?:\/\//i.test(decoded)) {
+          return `src="${decoded}"`;
+        }
+      } catch {}
+      return full;
+    }
+  );
+  html = html.replace(
+    /<a[^>]*href=["']\/tag\/[^"']*["'][^>]*>\s*<p>\s*(?:os platforms|storage|security|software|ai \+ ml|ai &amp; ml|cloud|networks|hardware|on-prem|off-prem|systems|databases)\s*<\/p>\s*<\/a>/gi,
     ""
+  );
+  html = html.replace(
+    /<p>\s*(?:os platforms|storage|security|software|ai \+ ml|ai &amp; ml|cloud|networks|hardware|on-prem|off-prem|systems|databases)\s*<\/p>/gi,
+    ""
+  );
+  html = html.replace(
+    /<div[^>]*>\s*<div>\s*<div>\s*<div>\s*<span>([^<]{3,40})<\/span>[\s\S]{0,260}?<\/div>\s*<\/div>\s*<\/div>\s*<\/div>/gi,
+    (match, name) => {
+      const compactName = String(name).replace(/\s+/g, "").toLowerCase();
+      const plain = match.replace(/<[^>]+>/g, "").replace(/\s+/g, "").toLowerCase();
+      if (compactName.length >= 6 && plain.startsWith(compactName + compactName)) {
+        return "";
+      }
+      return match;
+    }
   );
   html = html.replace(
     /^<p>\s*(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\/[A-Za-z]+\s+\d{4}\s+)?Published on\s+[A-Za-z]+\s+\d{1,2},\s+\d{4}\s*<\/p>/gi,

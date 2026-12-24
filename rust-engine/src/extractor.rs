@@ -154,7 +154,21 @@ fn is_boilerplate_token(token: &str) -> bool {
             | "article-tags"
             | "tag-list"
             | "comments"
+            | "comments-area"
+            | "comments-container"
+            | "comment-list"
+            | "commentlist"
+            | "comment-respond"
+            | "comment-body"
+            | "comment-content"
+            | "comment-meta"
+            | "comment-thread"
+            | "comment-wrapper"
             | "comment-section"
+            | "mr-comments"
+            | "respond"
+            | "disqus_thread"
+            | "wp-block-comments"
             | "post-header"
             | "publication-header"
             | "author-head"
@@ -864,7 +878,21 @@ pub async fn fetch_and_extract_article(url: &str) -> Option<ExtractedArticle> {
                 .map(|s| s.trim().to_string())
                 .unwrap_or_default();
             let cleaned_md = clean_article_markdown(&raw_md);
-            if cleaned_md.chars().count() >= 120 && !is_challenge_or_captcha(&title, &cleaned_md) {
+            let head_lower: String = cleaned_md
+                .trim_start()
+                .chars()
+                .take(160)
+                .collect::<String>()
+                .to_ascii_lowercase();
+            let is_comments_only = head_lower.starts_with("## comments")
+                || head_lower.starts_with("# comments")
+                || head_lower.starts_with("### comments")
+                || ((head_lower.starts_with("* [print](") || head_lower.starts_with("- [print]("))
+                    && head_lower.contains("comments"));
+            if cleaned_md.chars().count() >= 120
+                && !is_comments_only
+                && !is_challenge_or_captcha(&title, &cleaned_md)
+            {
                 let direct_len = direct_ext
                     .as_ref()
                     .map(|e| e.content_markdown.chars().count())
@@ -975,5 +1003,23 @@ mod tests {
         assert!(html.contains(r#"rel="noopener noreferrer""#));
         assert!(html.contains(">full report</a>"));
         assert!(html.contains("<li>Item one</li>"));
+    }
+
+    #[test]
+    fn excludes_comment_containers_before_scoring() {
+        let html = r#"<html><head><title>Tuesday assorted links</title></head><body>
+          <article>
+            <p>1. <a href="https://example.com/one">A genuinely interesting research paper on economics and technology policy.</a></p>
+            <p>2. <a href="https://example.com/two">Another thoughtful link post item with enough prose to count as real content.</a></p>
+          </article>
+          <div class="comments-area">
+            <h2>Comments</h2>
+            <p>luzh: Long rant comment thread that should never outscore the actual post. Long rant comment thread that should never outscore the actual post. Long rant comment thread that should never outscore the actual post.</p>
+          </div>
+        </body></html>"#;
+        let art = extract_from_html(html, Some("https://marginalrevolution.com/post.html")).unwrap();
+        assert!(art.content_html.contains("research paper on economics"));
+        assert!(!art.content_html.contains("luzh"));
+        assert!(!art.content_html.contains("Long rant comment thread"));
     }
 }
