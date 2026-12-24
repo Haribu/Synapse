@@ -696,6 +696,10 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
 
   // 15b. Strip Foreign Affairs share bar, print/save prompts, citations, and gift links
   md = md.replace(
+    /^[ \t]*(?:[-*][ \t]+)?\[(?:Print|Save|More by [^\]\n]+)\]\([^)\n]*(?:\/subscribe|\/user\/login\?destination=|\/authors\/)[^)\n]*\)[ \t]*$\n?/gim,
+    ""
+  );
+  md = md.replace(
     /(?:^|\n)\s*Share\s*&\s*\n+\s*Download\s*[\s\S]*?(?=\n\n[A-Z0-9#]|\n[A-Z])/gi,
     ""
   );
@@ -1473,7 +1477,14 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
   html = html.replace(/<div[^>]*(?:share-box|post-share|link_share)[^>]*>[\s\S]*?<\/div>/gi, "");
   html = html.replace(/<p>\s*SHARE\s*[]+\s*<\/p>/gi, "");
 
-  // 9i-2b. Strip Foreign Affairs & Carnegie author credentials, photo credits, and "More by [Author]" lists
+  // 9i-2b. Strip Foreign Affairs & Carnegie author credentials, photo credits, srcless broken images, and "More by [Author]" lists
+  html = html.replace(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (tag) =>
+    /\bsrc\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>"']+)/i.test(tag) ? tag : ""
+  );
+  html = html.replace(
+    /<a\b[^>]*href=["'][^"']*(?:\/subscribe|\/user\/login\?destination=)[^"']*["'][^>]*>\s*(?:Print|Save)\s*<\/a>/gi,
+    ""
+  );
   html = html.replace(
     /<p>\s*(?:Image|Photo)?\s*(?:[A-Za-z0-9\s,\.-]+\s+)?\/\s+(?:Reuters|Getty Images|AP Photo|Alamy|AFP|AFP\s*\/\s*Getty Images|Bloomberg)\s*<\/p>/gi,
     ""

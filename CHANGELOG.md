@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.3] - 2026-12-24
+
+### Fixed
+- **Critical Reader Lazy-Load Cancellation Bug (`src/app/page.tsx`, `public/sw.js`):** Fixed the `useEffect` race condition where opening an unread article and marking it read cancelled the in-flight `/api/items/:id` request and cached the ID in `hydratedBodyIdsRef`, leaving `ReaderView` stuck displaying the short RSS snippet even when full content was already stored in SQLite. Changed the effect dependencies to `[selectedItemId, hasActiveItem, activeHasBody]` with an `inFlightBodyIdsRef` guard and bumped the Service Worker cache to `synapse-cache-v4`.
+- **Feedback Reconciler Key Collision (`rust-engine/src/routes_extra.rs`):** Keyed `feedback_key()` on `(comment, article_title)` instead of `comment` alone so repeated feedback phrases across different articles (e.g. `"Didn't auto hydrate."`) never falsely auto-close each other.
+- **Broken `src`-less Images & Foreign Affairs Front Matter (`rust-engine/src/cleaner.rs`, `src/lib/utils/clean-article.ts`):** Stripped broken `<img>` tags missing `src` (Foreign Affairs lazy-load remnants) and `Print` / `Save` / `More by <author>` front-matter links in both Rust and client cleaners.
+
 ## [2.2.2] - 2026-12-24
 
 ### Changed

@@ -451,26 +451,30 @@ export default function HomePage() {
 
   const activeItem = items.find((it) => it.id === selectedItemId) || null;
   const activeIndex = items.findIndex((it) => it.id === selectedItemId);
-  const hydratedBodyIdsRef = useRef<Set<string>>(new Set());
+  const activeHasBody = Boolean(
+    activeItem?.fullContentHtml || activeItem?.fullContentMarkdown
+  );
+  const hasActiveItem = Boolean(activeItem);
+  const inFlightBodyIdsRef = useRef<Set<string>>(new Set());
 
   // Lazy-load full HTML/Markdown body on article open so list endpoints stay lightweight (?summary=true).
+  // Deliberately depends only on selection/body presence (NOT `items`) so marking an article read/starred
+  // while the fetch is in flight never cancels the response and leaves the Reader stuck on the snippet.
   useEffect(() => {
-    if (!selectedItemId || typeof navigator === "undefined" || !navigator.onLine) return;
-    const current = items.find((it) => it.id === selectedItemId);
-    if (!current) return;
-    if (current.fullContentHtml || current.fullContentMarkdown) return;
-    if (hydratedBodyIdsRef.current.has(selectedItemId)) return;
+    if (!selectedItemId || !hasActiveItem || activeHasBody) return;
+    if (typeof navigator === "undefined" || !navigator.onLine) return;
+    if (inFlightBodyIdsRef.current.has(selectedItemId)) return;
 
-    hydratedBodyIdsRef.current.add(selectedItemId);
-    let cancelled = false;
-    fetch(`/api/items/${selectedItemId}`)
+    const targetId = selectedItemId;
+    inFlightBodyIdsRef.current.add(targetId);
+    fetch(`/api/items/${targetId}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (cancelled || !data?.item) return;
+        if (!data?.item) return;
         const full = data.item;
         setItems((prev) =>
           prev.map((it) =>
-            it.id === selectedItemId
+            it.id === targetId
               ? {
                   ...it,
                   fullContentHtml: full.fullContentHtml ?? it.fullContentHtml,
@@ -484,14 +488,10 @@ export default function HomePage() {
         );
         saveArticlesToOfflineCache([full]);
       })
-      .catch(() => {
-        hydratedBodyIdsRef.current.delete(selectedItemId);
+      .finally(() => {
+        inFlightBodyIdsRef.current.delete(targetId);
       });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedItemId, items]);
+  }, [selectedItemId, hasActiveItem, activeHasBody]);
 
   const totalUnread = useMemo(
     () => feeds.reduce((sum, f) => sum + (f.unreadCount || 0), 0),

@@ -975,4 +975,21 @@ Actual essay about Santa.`;
     expect(cleanedMd).toContain("Actual essay about Santa.");
     expect(cleanedMd).not.toContain("About Marginal Revolution");
   });
+
+  it("strips srcless broken images and Foreign Affairs Print/Save/More-by front matter (Bug 24/12/2026 - Russia)", () => {
+    const rawHtml = `<figure><img alt="A cemetery near Moscow" height="420" width="630"><figcaption>A cemetery</figcaption></figure><div><a href="/subscribe">Print</a><a href="/user/login?destination=/ukraine/foo">Save</a></div><p>Plenty of Russian elites privately want the war to end.</p><img alt="Valid" src="https://example.com/valid.jpg">`;
+    const cleanedHtml = cleanArticleHtml(rawHtml, "Russia’s Endless Conflict With the West");
+    expect(cleanedHtml).toContain("Plenty of Russian elites privately want the war to end.");
+    expect(cleanedHtml).toContain("https://example.com/valid.jpg");
+    expect(cleanedHtml).not.toContain("A cemetery near Moscow");
+    expect(cleanedHtml).not.toContain(">Print<");
+    expect(cleanedHtml).not.toContain(">Save<");
+
+    const rawMd = `- [More by Tatiana Stanovaya](/authors/tatiana-stanovaya)\n\n[Print](/subscribe)\n\n[Save](/user/login?destination=/ukraine/foo)\n\nPlenty of Russian elites privately want the war to end.`;
+    const cleanedMd = cleanArticleMarkdown(rawMd, "Russia’s Endless Conflict With the West");
+    expect(cleanedMd).toContain("Plenty of Russian elites privately want the war to end.");
+    expect(cleanedMd).not.toContain("More by Tatiana Stanovaya");
+    expect(cleanedMd).not.toContain("[Print](");
+    expect(cleanedMd).not.toContain("[Save](");
+  });
 });

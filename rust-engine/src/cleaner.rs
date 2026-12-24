@@ -113,6 +113,21 @@ static RE_REG_PUBLISHED_MD: Lazy<Regex> = Lazy::new(|| {
 static RE_MD_MR_MENU_LINE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?im)^[ \t]*(?:[-*][ \t]+)?\[(?:About Marginal Revolution|Archive|Our Books|Our Textbook: Modern Principles of Economics|Marginal Revolution University|Interesting People & Sites|Blogs We Like|Contact Us|Our Web Pages|Podcasts?)\]\([^)\n]+\)[ \t]*$\n?").unwrap()
 });
+static RE_IMG_NO_SRC: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)<img\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap()
+});
+static RE_HAS_NONEMPTY_SRC: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)\bsrc\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>"']+)"#).unwrap()
+});
+static RE_FA_MORE_BY_UL: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<ul\b[^>]*>\s*<li\b[^>]*>\s*<a\b[^>]*href\s*=\s*["'][^"']*/authors/[^"']*["'][^>]*>\s*More\s+by\s+[^<]+</a>\s*</li>\s*</ul>"#).unwrap()
+});
+static RE_FA_ACTION_LINK: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["'][^"']*(?:/subscribe|/user/login\?destination=)[^"']*["'][^>]*>\s*(?:Print|Save)\s*</a>"#).unwrap()
+});
+static RE_MD_FA_ACTION: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?im)^[ \t]*(?:[-*][ \t]+)?\[(?:Print|Save|More by [^\]\n]+)\]\([^)\n]*(?:/subscribe|/user/login\?destination=|/authors/)[^)\n]*\)[ \t]*$\n?").unwrap()
+});
 static RE_SUBSTACK_AVATAR_IMG: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?i)<img\b[^>]*(?:alt\s*=\s*["'][^"']*'s avatar["']|substackcdn\.com/image/fetch/[^"']*w_(?:32|36|40),h_(?:32|36|40)[^"']*)[^>]*>"#).unwrap()
 });
@@ -447,7 +462,17 @@ pub fn clean_article_html(raw_html: &str) -> String {
     let without_reg_rm = RE_REG_READ_MORE_HTML.replace_all(&without_mr_menu, "");
     let without_reg_fig = RE_REG_AUTHOR_FIG_HTML.replace_all(&without_reg_rm, "");
     let without_reg_pub = RE_REG_PUBLISHED_HTML.replace_all(&without_reg_fig, "");
-    deduplicate_html_caption_blocks(without_reg_pub.trim())
+    let without_fa_more = RE_FA_MORE_BY_UL.replace_all(&without_reg_pub, "");
+    let without_fa_actions = RE_FA_ACTION_LINK.replace_all(&without_fa_more, "");
+    let without_srcless_imgs = RE_IMG_NO_SRC.replace_all(&without_fa_actions, |caps: &regex::Captures| {
+        let tag = &caps[0];
+        if RE_HAS_NONEMPTY_SRC.is_match(tag) {
+            tag.to_string()
+        } else {
+            String::new()
+        }
+    });
+    deduplicate_html_caption_blocks(without_srcless_imgs.trim())
 }
 
 fn node_contains_media_or_link(node: ego_tree::NodeRef<'_, scraper::Node>) -> bool {
@@ -683,7 +708,8 @@ pub fn clean_article_markdown(raw_md: &str) -> String {
     let without_md_mr = RE_MD_MR_MENU_LINE.replace_all(&without_md_demo, "");
     let without_md_reg_rm = RE_REG_READ_MORE_MD.replace_all(&without_md_mr, "\n\n");
     let without_md_reg_pub = RE_REG_PUBLISHED_MD.replace_all(&without_md_reg_rm, "");
-    let collapsed = RE_EXCESS_NEWLINES.replace_all(without_md_reg_pub.trim(), "\n\n");
+    let without_md_fa = RE_MD_FA_ACTION.replace_all(&without_md_reg_pub, "");
+    let collapsed = RE_EXCESS_NEWLINES.replace_all(without_md_fa.trim(), "\n\n");
     let without_front_matter = strip_leading_front_matter_noise(&collapsed);
     deduplicate_consecutive_blocks(&without_front_matter)
 }
@@ -974,5 +1000,24 @@ mod tests {
         assert!(clean_reg_md.contains("Oracle will end support for older Solaris versions."));
         assert!(!clean_reg_md.contains("READ MORE"));
         assert!(!clean_reg_md.contains("Published thu 24 Dec 2026"));
+    }
+
+    #[test]
+    fn strips_srcless_broken_imgs_and_foreign_affairs_actions() {
+        let fa_html = r#"<figure><img alt="A cemetery near Moscow" height="420" width="630"><figcaption>A cemetery</figcaption></figure><ul><li><a href="/authors/tatiana-stanovaya">More by Tatiana Stanovaya</a></li></ul><div><a href="/subscribe">Print</a><a href="/user/login?destination=/ukraine/foo">Save</a></div><p>Plenty of Russian elites privately want the war to end.</p><img alt="Valid" src="https://example.com/valid.jpg">"#;
+        let clean_fa_html = clean_article_html(fa_html);
+        assert!(clean_fa_html.contains("Plenty of Russian elites privately want the war to end."));
+        assert!(clean_fa_html.contains("https://example.com/valid.jpg"));
+        assert!(!clean_fa_html.contains("A cemetery near Moscow"));
+        assert!(!clean_fa_html.contains("More by Tatiana Stanovaya"));
+        assert!(!clean_fa_html.contains(">Print<"));
+        assert!(!clean_fa_html.contains(">Save<"));
+
+        let fa_md = "- [More by Tatiana Stanovaya](/authors/tatiana-stanovaya)\n\n[Print](/subscribe)\n\n[Save](/user/login?destination=/ukraine/foo)\n\nPlenty of Russian elites privately want the war to end.";
+        let clean_fa_md = clean_article_markdown(fa_md);
+        assert!(clean_fa_md.contains("Plenty of Russian elites privately want the war to end."));
+        assert!(!clean_fa_md.contains("More by Tatiana Stanovaya"));
+        assert!(!clean_fa_md.contains("[Print]("));
+        assert!(!clean_fa_md.contains("[Save]("));
     }
 }

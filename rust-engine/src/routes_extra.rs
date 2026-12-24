@@ -479,11 +479,28 @@ pub struct PatchFeedbackRequest {
     pub resolution_notes: Option<String>,
 }
 
-fn feedback_key(comment: &str) -> String {
-    comment.chars().take(45).collect::<String>().trim().to_lowercase()
+fn feedback_key(comment: &str, article_title: Option<&str>) -> String {
+    let c = comment
+        .chars()
+        .take(45)
+        .collect::<String>()
+        .trim()
+        .to_lowercase();
+    match article_title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(t) => format!("{}::{}", c, t.to_lowercase()),
+        None => c,
+    }
 }
 
-fn update_obsidian_feedback_log(comment: &str, new_status: &str, notes: Option<&str>) {
+fn update_obsidian_feedback_log(
+    comment: &str,
+    article_title: Option<&str>,
+    new_status: &str,
+    notes: Option<&str>,
+) {
     let Some(vault_root) = get_vault_path() else {
         return;
     };
@@ -492,7 +509,15 @@ fn update_obsidian_feedback_log(comment: &str, new_status: &str, notes: Option<&
         return;
     };
 
-    let key = feedback_key(comment);
+    let comment_key = comment
+        .chars()
+        .take(45)
+        .collect::<String>()
+        .trim()
+        .to_lowercase();
+    let title_key = article_title
+        .map(|t| t.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
     let mut modified = false;
     let sections: Vec<String> = content
         .split("\n### ")
@@ -503,7 +528,12 @@ fn update_obsidian_feedback_log(comment: &str, new_status: &str, notes: Option<&
             } else {
                 format!("### {sec}")
             };
-            if full.starts_with("### ") && full.to_lowercase().contains(&key) {
+            let full_lower = full.to_lowercase();
+            let title_matches = match &title_key {
+                Some(tk) => full_lower.contains(tk),
+                None => true,
+            };
+            if full.starts_with("### ") && full_lower.contains(&comment_key) && title_matches {
                 modified = true;
                 let badge = if new_status == "implemented" || new_status == "resolved" {
                     match notes.filter(|n| !n.trim().is_empty()) {
@@ -554,13 +584,21 @@ pub fn reconcile_feedback_with_obsidian(db: &SynapseDb) {
             .map(|m| m.as_str().trim().to_string());
 
         let mut comment_lines = Vec::new();
+        let mut ctx_article: Option<String> = None;
         let mut recording = false;
         for line in sec.lines() {
             if recording {
-                if line.starts_with("*Context Article:*")
-                    || line.starts_with("*View:*")
-                    || line.starts_with("---")
-                {
+                if let Some(rest) = line.strip_prefix("*Context Article:*") {
+                    ctx_article = Some(
+                        rest.trim()
+                            .trim_start_matches("**")
+                            .trim_end_matches("**")
+                            .trim()
+                            .to_string(),
+                    );
+                    break;
+                }
+                if line.starts_with("*View:*") || line.starts_with("---") {
                     break;
                 }
                 if !line.trim().is_empty() {
@@ -571,7 +609,7 @@ pub fn reconcile_feedback_with_obsidian(db: &SynapseDb) {
             }
         }
 
-        let key = feedback_key(&comment_lines.join(" "));
+        let key = feedback_key(&comment_lines.join(" "), ctx_article.as_deref());
         if !key.is_empty() {
             status_map.insert(
                 key,
@@ -590,20 +628,27 @@ pub fn reconcile_feedback_with_obsidian(db: &SynapseDb) {
     let Ok(conn) = db.lock_conn() else {
         return;
     };
-    type FeedbackRow = (String, String, String, Option<i64>, Option<String>);
+    type FeedbackRow = (String, String, Option<String>, String, Option<i64>, Option<String>);
     let items: Vec<FeedbackRow> = conn
-        .prepare("SELECT id, comment, coalesce(status, 'open'), resolved_at, resolution_notes FROM feedback")
+        .prepare("SELECT id, comment, article_title, coalesce(status, 'open'), resolved_at, resolution_notes FROM feedback")
         .and_then(|mut stmt| {
             let mapped = stmt.query_map([], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
             })?;
             Ok(mapped.filter_map(Result::ok).collect())
         })
         .unwrap_or_default();
 
     let now_ts = Utc::now().timestamp();
-    for (id, comment, status, resolved_at, res_notes) in items {
-        let key = feedback_key(&comment);
+    for (id, comment, article_title, status, resolved_at, res_notes) in items {
+        let key = feedback_key(&comment, article_title.as_deref());
         if let Some((vault_status, vault_notes)) = status_map.get(&key) {
             if vault_status == "implemented" && status != "implemented" {
                 let merged_notes = vault_notes.clone().or(res_notes);
@@ -612,7 +657,12 @@ pub fn reconcile_feedback_with_obsidian(db: &SynapseDb) {
                     params![merged_notes, resolved_at.unwrap_or(now_ts), id],
                 );
             } else if status == "implemented" && vault_status != "implemented" {
-                update_obsidian_feedback_log(&comment, "implemented", res_notes.as_deref());
+                update_obsidian_feedback_log(
+                    &comment,
+                    article_title.as_deref(),
+                    "implemented",
+                    res_notes.as_deref(),
+                );
             }
         }
     }
@@ -763,16 +813,16 @@ async fn patch_feedback(
             .into_response();
     };
 
-    let existing: Option<(String, Option<String>)> = {
+    let existing: Option<(String, Option<String>, Option<String>)> = {
         let conn = match state.db.lock_conn() {
             Ok(c) => c,
             Err(e) => return err_500(e),
         };
         match conn
             .query_row(
-                "SELECT comment, resolution_notes FROM feedback WHERE id = ?1",
+                "SELECT comment, article_title, resolution_notes FROM feedback WHERE id = ?1",
                 params![id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
         {
@@ -781,7 +831,7 @@ async fn patch_feedback(
         }
     };
 
-    let Some((comment, existing_notes)) = existing else {
+    let Some((comment, article_title, existing_notes)) = existing else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "Feedback item not found" })),
@@ -815,7 +865,7 @@ async fn patch_feedback(
 
     if let Some(ref status) = body.status {
         let effective_notes = body.resolution_notes.as_deref().or(existing_notes.as_deref());
-        update_obsidian_feedback_log(&comment, status, effective_notes);
+        update_obsidian_feedback_log(&comment, article_title.as_deref(), status, effective_notes);
     }
 
     (StatusCode::OK, Json(json!({ "success": true }))).into_response()
