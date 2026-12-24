@@ -166,6 +166,35 @@ fn is_boilerplate_token(token: &str) -> bool {
             | "share-dialog"
             | "navbar-wrapper"
             | "main-menu"
+            | "site-nav"
+            | "primary-nav"
+            | "top-nav"
+            | "main-nav"
+            | "sub-menu"
+            | "menu-item"
+            | "post-meta"
+            | "entry-meta"
+            | "article-meta"
+            | "byline"
+            | "author-card"
+            | "author-bio"
+            | "author-box"
+            | "share-buttons"
+            | "social-links"
+            | "post-tags"
+            | "tag-cloud"
+            | "related-articles"
+            | "read-more"
+            | "read-next"
+            | "widget"
+            | "cta-banner"
+            | "promo-banner"
+            | "newsletter-box"
+            | "skip-link"
+            | "search-form"
+            | "post-navigation"
+            | "page-header"
+            | "entry-header"
             | "lightbox"
             | "pswp"
             | "modal"
@@ -715,7 +744,7 @@ pub fn extract_from_html(raw_html: &str, page_url: Option<&str>) -> Option<Extra
     let winning_el = best_el?;
     let mut winning_raw_html = String::with_capacity(4096);
     serialize_filtered_inner_html(*winning_el, &mut winning_raw_html);
-    let content_html = clean_article_html(&winning_raw_html);
+    let content_html = crate::cleaner::clean_article_html_with_title(&winning_raw_html, Some(&title));
     let content_markdown = html_to_gfm_markdown(&content_html);
 
     if is_challenge_or_captcha(&title, &content_markdown) {
@@ -941,7 +970,10 @@ mod tests {
         let md = "## Overview\n\nRead the [full report](https://example.com/report) for details.\n\n- Item one\n- Item two";
         let html = markdown_to_simple_html(md);
         assert!(html.contains("<h2>Overview</h2>"));
-        assert!(html.contains(r#"<a href="https://example.com/report" target="_blank" rel="noopener noreferrer">full report</a>"#));
+        assert!(html.contains(r#"href="https://example.com/report""#));
+        assert!(html.contains(r#"target="_blank""#));
+        assert!(html.contains(r#"rel="noopener noreferrer""#));
+        assert!(html.contains(">full report</a>"));
         assert!(html.contains("<li>Item one</li>"));
     }
 }

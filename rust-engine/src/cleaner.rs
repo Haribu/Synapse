@@ -390,6 +390,13 @@ fn is_safe_youtube_embed(src: &str) -> bool {
 /// preserving semantic elements, tables, code blocks, images, and YouTube embed `<iframe>`s
 /// while stripping XSS vectors and `> referrerpolicy=` leaks.
 pub fn clean_article_html(raw_html: &str) -> String {
+    clean_article_html_with_title(raw_html, None)
+}
+
+/// Same as `clean_article_html`, plus structural leading-chrome pruning that removes
+/// duplicate leading `<h1>`/`<h2>` headings matching `expected_title`, nav/breadcrumb lists,
+/// cookie banners, and standalone action/meta links before the first substantive body block.
+pub fn clean_article_html_with_title(raw_html: &str, expected_title: Option<&str>) -> String {
     if raw_html.trim().is_empty() {
         return String::new();
     }
@@ -472,7 +479,311 @@ pub fn clean_article_html(raw_html: &str) -> String {
             String::new()
         }
     });
-    deduplicate_html_caption_blocks(without_srcless_imgs.trim())
+    let deduped = deduplicate_html_caption_blocks(without_srcless_imgs.trim());
+    strip_leading_chrome_html(&deduped, expected_title)
+}
+
+fn normalize_title_key(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn is_leading_cookie_banner(text_lower: &str) -> bool {
+    text_lower.starts_with("we use cookies and similar")
+        || text_lower.starts_with("manage your tracker preferences")
+        || text_lower.starts_with("this website uses cookies")
+        || text_lower.starts_with("we value your privacy")
+}
+
+fn is_leading_action_or_meta_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "share"
+            | "print"
+            | "save"
+            | "listen"
+            | "copy link"
+            | "sign in"
+            | "log in"
+            | "get a demo"
+            | "book a demo"
+            | "subscribe"
+            | "read more"
+            | "read more:"
+            | "skip to content"
+            | "skip to main content"
+            | "commentary"
+            | "posts"
+    ) {
+        return true;
+    }
+    if lower.ends_with("min read") && lower.len() <= 20 {
+        return true;
+    }
+    if lower.starts_with("published ") && lower.contains("utc") && lower.len() <= 60 {
+        return true;
+    }
+    false
+}
+
+fn is_leading_nav_list(node: ego_tree::NodeRef<'_, scraper::Node>) -> bool {
+    let mut li_count = 0usize;
+    let mut link_li_count = 0usize;
+    let mut total_text_len = 0usize;
+    let mut kw_hits = 0usize;
+
+    for child in node.children() {
+        if let scraper::Node::Element(el) = child.value() {
+            if el.name() != "li" {
+                continue;
+            }
+            li_count += 1;
+            let txt = collect_plain_text(child);
+            total_text_len += txt.len();
+            let has_link = child.descendants().any(|d| {
+                matches!(d.value(), scraper::Node::Element(e) if e.name() == "a")
+            });
+            if has_link {
+                link_li_count += 1;
+            }
+            if matches!(
+                txt.as_str(),
+                "home"
+                    | "about"
+                    | "blog"
+                    | "news"
+                    | "posts"
+                    | "archive"
+                    | "search"
+                    | "sign in"
+                    | "log in"
+                    | "subscribe"
+                    | "contact"
+                    | "facebook"
+                    | "twitter"
+                    | "rss feed"
+                    | "insights"
+                    | "general"
+                    | "conference"
+                    | "threat research center"
+                    | "about marginal revolution"
+                    | "our books"
+                    | "our textbook: modern principles of economics"
+            ) {
+                kw_hits += 1;
+            }
+        }
+    }
+
+    if li_count < 3 {
+        return false;
+    }
+    let avg_len = total_text_len / li_count;
+    let link_ratio = (link_li_count * 100) / li_count;
+    // Drop pure nav/breadcrumb/share lists (short links with high link ratio or nav keywords)
+    (link_ratio >= 66 && avg_len <= 32) || kw_hits >= 2
+}
+
+fn escape_html_attr(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn serialize_html_node(node: ego_tree::NodeRef<'_, scraper::Node>, out: &mut String) {
+    match node.value() {
+        scraper::Node::Text(t) => {
+            for ch in t.text.chars() {
+                match ch {
+                    '&' => out.push_str("&amp;"),
+                    '<' => out.push_str("&lt;"),
+                    '>' => out.push_str("&gt;"),
+                    _ => out.push(ch),
+                }
+            }
+        }
+        scraper::Node::Element(el) => {
+            let tag = el.name();
+            out.push('<');
+            out.push_str(tag);
+            for (name, val) in el.attrs() {
+                out.push(' ');
+                out.push_str(name);
+                out.push_str("=\"");
+                out.push_str(&escape_html_attr(val));
+                out.push('"');
+            }
+            out.push('>');
+            if !matches!(tag, "img" | "br" | "hr" | "meta" | "link" | "source" | "wbr") {
+                for c in node.children() {
+                    serialize_html_node(c, out);
+                }
+                out.push_str("</");
+                out.push_str(tag);
+                out.push('>');
+            }
+        }
+        _ => {}
+    }
+}
+
+fn prune_leading_chrome_children(
+    parent: ego_tree::NodeRef<'_, scraper::Node>,
+    expected_title_norm: Option<&str>,
+    stopped: &mut bool,
+    out: &mut String,
+) {
+    for child in parent.children() {
+        if *stopped {
+            serialize_html_node(child, out);
+            continue;
+        }
+        match child.value() {
+            scraper::Node::Text(t) => {
+                let txt = t.text.trim();
+                if txt.is_empty() {
+                    continue;
+                }
+                if is_leading_action_or_meta_text(txt) {
+                    continue;
+                }
+                if txt.len() >= 80 {
+                    *stopped = true;
+                }
+                serialize_html_node(child, out);
+            }
+            scraper::Node::Element(el) => {
+                let tag = el.name();
+                if matches!(tag, "div" | "section" | "article" | "main") {
+                    let mut inner_out = String::new();
+                    prune_leading_chrome_children(child, expected_title_norm, stopped, &mut inner_out);
+                    if !inner_out.trim().is_empty() {
+                        out.push('<');
+                        out.push_str(tag);
+                        out.push('>');
+                        out.push_str(&inner_out);
+                        out.push_str("</");
+                        out.push_str(tag);
+                        out.push('>');
+                    }
+                    continue;
+                }
+
+                if matches!(tag, "ul" | "ol") && is_leading_nav_list(child) {
+                    continue;
+                }
+
+                if matches!(tag, "h1" | "h2") {
+                    let h_text = collect_plain_text(child);
+                    if let Some(exp) = expected_title_norm {
+                        if !exp.is_empty()
+                            && exp.len() >= 8
+                            && normalize_title_key(&h_text) == exp
+                        {
+                            continue;
+                        }
+                    }
+                    *stopped = true;
+                    serialize_html_node(child, out);
+                    continue;
+                }
+
+                if tag == "a" {
+                    let txt = collect_plain_text(child);
+                    let has_logo_img = child.descendants().any(|d| {
+                        matches!(d.value(), scraper::Node::Element(e) if e.name() == "img" && e.attr("src").map(|s| s.to_ascii_lowercase().contains("logo")).unwrap_or(false))
+                    });
+                    let has_non_logo_img = child.descendants().any(|d| {
+                        matches!(d.value(), scraper::Node::Element(e) if e.name() == "img")
+                    }) && !has_logo_img;
+                    if has_logo_img
+                        || (!has_non_logo_img && is_leading_action_or_meta_text(&txt))
+                    {
+                        continue;
+                    }
+                    if has_non_logo_img {
+                        *stopped = true;
+                    }
+                    serialize_html_node(child, out);
+                    continue;
+                }
+
+                if matches!(tag, "p" | "span" | "h3" | "h4" | "h5" | "h6") {
+                    let txt = collect_plain_text(child);
+                    let has_img = child.descendants().any(|d| {
+                        matches!(d.value(), scraper::Node::Element(e) if e.name() == "img")
+                    });
+                    if !has_img {
+                        if is_leading_action_or_meta_text(&txt)
+                            || is_leading_cookie_banner(&txt)
+                        {
+                            continue;
+                        }
+                        let starts_numbered = txt
+                            .chars()
+                            .take_while(|c| c.is_ascii_digit())
+                            .count()
+                            > 0
+                            && txt.contains(". ");
+                        if starts_numbered || txt.len() >= 80 {
+                            *stopped = true;
+                        }
+                    } else {
+                        *stopped = true;
+                    }
+                    serialize_html_node(child, out);
+                    continue;
+                }
+
+                if matches!(tag, "table" | "pre" | "blockquote" | "iframe" | "img" | "figure") {
+                    *stopped = true;
+                    serialize_html_node(child, out);
+                    continue;
+                }
+
+                serialize_html_node(child, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Structurally removes leading duplicate titles, nav/breadcrumb/share lists, cookie banners,
+/// logo links, and standalone action/meta links until the first substantive article body block.
+fn strip_leading_chrome_html(html: &str, expected_title: Option<&str>) -> String {
+    if html.trim().is_empty() {
+        return String::new();
+    }
+    let exp_norm = expected_title
+        .map(normalize_title_key)
+        .filter(|s| !s.is_empty());
+    let frag = scraper::Html::parse_fragment(html);
+    let mut stopped = false;
+    let mut out = String::with_capacity(html.len());
+    prune_leading_chrome_children(*frag.root_element(), exp_norm.as_deref(), &mut stopped, &mut out);
+    let trimmed = out.trim();
+    // Safety fallback: never wipe out an entire short article
+    if trimmed.is_empty() && !html.trim().is_empty() {
+        html.to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn node_contains_media_or_link(node: ego_tree::NodeRef<'_, scraper::Node>) -> bool {
@@ -1019,5 +1330,36 @@ mod tests {
         assert!(!clean_fa_md.contains("More by Tatiana Stanovaya"));
         assert!(!clean_fa_md.contains("[Print]("));
         assert!(!clean_fa_md.contains("[Save]("));
+    }
+
+    #[test]
+    fn structural_leading_chrome_pruner_cleans_menus_dup_titles_and_preserves_link_posts() {
+        let dirty = r#"
+          <div>
+            <ul>
+              <li><a href="https://example.com/share">Facebook</a></li>
+              <li><a href="https://example.com/tweet">Twitter</a></li>
+              <li><a href="https://example.com/rss">RSS Feed</a></li>
+            </ul>
+            <h1>Real Article Title Here</h1>
+            <p>We use cookies and similar technologies to serve you targeted ads.</p>
+            <p><a href="/subscribe">Subscribe</a></p>
+            <p>This is the genuine opening paragraph of the article with enough prose text to count as real content.</p>
+          </div>
+        "#;
+        let cleaned = clean_article_html_with_title(dirty, Some("Real Article Title Here"));
+        assert!(!cleaned.contains("Facebook"));
+        assert!(!cleaned.contains("RSS Feed"));
+        assert!(!cleaned.contains("<h1>Real Article Title Here</h1>"));
+        assert!(!cleaned.contains("We use cookies"));
+        assert!(!cleaned.contains(">Subscribe<"));
+        assert!(cleaned.contains("genuine opening paragraph"));
+
+        // Safety invariant: Marginal Revolution numbered link posts must be preserved untouched
+        let mr_links = r#"<p>1. <a href="https://example.com/a">Link A</a></p><p>2. <a href="https://example.com/b">Link B</a></p><p>3. <a href="https://example.com/c">Link C</a></p>"#;
+        let cleaned_links = clean_article_html_with_title(mr_links, Some("Thursday assorted links"));
+        assert!(cleaned_links.contains("Link A"));
+        assert!(cleaned_links.contains("Link B"));
+        assert!(cleaned_links.contains("Link C"));
     }
 }

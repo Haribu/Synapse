@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.4] - 2026-12-24
+
+### Added
+- **2-Per-Source Extraction & Hygiene Audit (`scripts/audit-feeds.ts`):** Upgraded `bun run audit:feeds` to sample the 2 latest articles from every non-YouTube RSS feed (~176 articles) and flag `FRONT_MATTER_NOISE` (nav/breadcrumb/share lists, duplicate leading headings, cookie banners, action links) and `BROKEN_IMG` (`<img>` missing `src` or SVG placeholders).
+- **Universal Structural Leading-Chrome Pruner (`rust-engine/src/cleaner.rs`):** Added `clean_article_html_with_title()` and DOM-based `strip_leading_chrome_html()` to prune leading nav/breadcrumb/share lists, duplicate `<h1>`/`<h2>` headings matching the article title, cookie banners, logo links, and standalone action/meta links until the first substantive prose block while preserving numbered link posts (e.g. Marginal Revolution *Assorted Links*).
+
+### Changed
+- **Expanded Extractor Boilerplate Tokens & Rehydrate Parity (`rust-engine/src/extractor.rs`, `rust-engine/src/routes_extra.rs`):** Added universal chrome class/id tokens to `is_boilerplate_token` and wired `clean_article_html_with_title(&html, Some(&title))` (plus Markdown regeneration on HTML updates) into `POST /api/admin/rehydrate`.
+
 ## [2.2.3] - 2026-12-24
 
 ### Fixed
