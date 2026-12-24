@@ -92,6 +92,27 @@ static RE_MD_VENDOR_DEMO: Lazy<Regex> = Lazy::new(|| {
 static RE_MD_VENDOR_READY_CTA: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?im)^[ \t]*#{1,6}[ \t]+ready\s+to\s+see\s+[^\n]{1,60}\s+in\s+action\??[ \t]*$\n?").unwrap()
 });
+static RE_MR_MENU_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)<ul\b[^>]*>(?:\s*<li\b[^>]*>[\s\S]{0,300}?</li>){1,20}\s*</ul>").unwrap()
+});
+static RE_REG_READ_MORE_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)<h[1-6]\b[^>]*>\s*READ\s+MORE:?\s*</h[1-6]>\s*(?:<ul\b[^>]*>[\s\S]*?</ul>|<ol\b[^>]*>[\s\S]*?</ol>)").unwrap()
+});
+static RE_REG_READ_MORE_MD: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?im)(?:^|\n)#{1,6}[ \t]+READ[ \t]+MORE:?[ \t]*\n+(?:[ \t]*[-*][ \t]+[^\n]*(?:\n|$))+").unwrap()
+});
+static RE_REG_AUTHOR_FIG_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<figure\b[^>]*>\s*<img\b[^>]*image\.theregister\.com/[^"']*(?:width=360|cropw=)[^>]*>\s*</figure>"#).unwrap()
+});
+static RE_REG_PUBLISHED_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)<span\b[^>]*>\s*<span\b[^>]*>\s*Published\s*</span>\s*<time\b[^>]*>[^<]+</time>\s*</span>").unwrap()
+});
+static RE_REG_PUBLISHED_MD: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?im)^[ \t]*Published[ \t]+[A-Za-z]+[ \t]+\d{1,2}[ \t]+[A-Za-z]+[ \t]+\d{4}[ \t]*//[ \t]*\d{1,2}:\d{2}[ \t]*UTC[ \t]*$\n?").unwrap()
+});
+static RE_MD_MR_MENU_LINE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?im)^[ \t]*(?:[-*][ \t]+)?\[(?:About Marginal Revolution|Archive|Our Books|Our Textbook: Modern Principles of Economics|Marginal Revolution University|Interesting People & Sites|Blogs We Like|Contact Us|Our Web Pages|Podcasts?)\]\([^)\n]+\)[ \t]*$\n?").unwrap()
+});
 static RE_SUBSTACK_AVATAR_IMG: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?i)<img\b[^>]*(?:alt\s*=\s*["'][^"']*'s avatar["']|substackcdn\.com/image/fetch/[^"']*w_(?:32|36|40),h_(?:32|36|40)[^"']*)[^>]*>"#).unwrap()
 });
@@ -410,7 +431,23 @@ pub fn clean_article_html(raw_html: &str) -> String {
     let without_signin_a = RE_VENDOR_SIGNIN_LINK.replace_all(&without_signin_li, "");
     let without_ready_cta = RE_VENDOR_READY_CTA.replace_all(&without_signin_a, "");
     let without_demo_a = RE_VENDOR_DEMO_LINK.replace_all(&without_ready_cta, "");
-    deduplicate_html_caption_blocks(without_demo_a.trim())
+    let without_mr_menu = RE_MR_MENU_HTML.replace_all(&without_demo_a, |caps: &regex::Captures| {
+        let block = &caps[0];
+        let lower = block.to_ascii_lowercase();
+        if lower.contains("about marginal revolution")
+            || lower.contains("our textbook: modern principles")
+            || (lower.contains("marginalrevolution.com/about")
+                && lower.contains("marginalrevolution.com/books"))
+        {
+            String::new()
+        } else {
+            block.to_string()
+        }
+    });
+    let without_reg_rm = RE_REG_READ_MORE_HTML.replace_all(&without_mr_menu, "");
+    let without_reg_fig = RE_REG_AUTHOR_FIG_HTML.replace_all(&without_reg_rm, "");
+    let without_reg_pub = RE_REG_PUBLISHED_HTML.replace_all(&without_reg_fig, "");
+    deduplicate_html_caption_blocks(without_reg_pub.trim())
 }
 
 fn node_contains_media_or_link(node: ego_tree::NodeRef<'_, scraper::Node>) -> bool {
@@ -643,7 +680,10 @@ pub fn clean_article_markdown(raw_md: &str) -> String {
     let without_md_signin = RE_MD_VENDOR_SIGNIN.replace_all(&without_ars_ctrl, "");
     let without_md_ready = RE_MD_VENDOR_READY_CTA.replace_all(&without_md_signin, "");
     let without_md_demo = RE_MD_VENDOR_DEMO.replace_all(&without_md_ready, "");
-    let collapsed = RE_EXCESS_NEWLINES.replace_all(without_md_demo.trim(), "\n\n");
+    let without_md_mr = RE_MD_MR_MENU_LINE.replace_all(&without_md_demo, "");
+    let without_md_reg_rm = RE_REG_READ_MORE_MD.replace_all(&without_md_mr, "\n\n");
+    let without_md_reg_pub = RE_REG_PUBLISHED_MD.replace_all(&without_md_reg_rm, "");
+    let collapsed = RE_EXCESS_NEWLINES.replace_all(without_md_reg_pub.trim(), "\n\n");
     let without_front_matter = strip_leading_front_matter_noise(&collapsed);
     deduplicate_consecutive_blocks(&without_front_matter)
 }
@@ -914,5 +954,25 @@ mod tests {
         assert!(!clean_md.to_ascii_lowercase().contains("sign in"));
         assert!(!clean_md.to_ascii_lowercase().contains("get a demo"));
         assert!(!clean_md.to_ascii_lowercase().contains("ready to see wiz in action"));
+    }
+
+    #[test]
+    fn strips_marginal_revolution_menus_and_register_read_more_blocks() {
+        let mr_html = r#"<ul><li><a href="https://marginalrevolution.com/about">About Marginal Revolution</a></li><li><a href="https://marginalrevolution.com/ai-archive/">Archive</a></li><li><a href="https://marginalrevolution.com/books">Our Books</a></li><li><a href="https://marginalrevolution.com/our-textbook">Our Textbook: Modern Principles of Economics</a></li></ul><p>Actual essay about Santa.</p>"#;
+        let clean_mr_html = clean_article_html(mr_html);
+        assert!(clean_mr_html.contains("Actual essay about Santa."));
+        assert!(!clean_mr_html.contains("About Marginal Revolution"));
+        assert!(!clean_mr_html.contains("Our Textbook"));
+
+        let mr_md = "- [About Marginal Revolution](https://marginalrevolution.com/about)\n- [Archive](https://marginalrevolution.com/ai-archive/)\n- [Our Books](https://marginalrevolution.com/books)\n\nActual essay about Santa.";
+        let clean_mr_md = clean_article_markdown(mr_md);
+        assert!(clean_mr_md.contains("Actual essay about Santa."));
+        assert!(!clean_mr_md.contains("About Marginal Revolution"));
+
+        let reg_md = "Published thu 24 Dec 2026 // 12:39 UTC\n\n### READ MORE\n\n- [#### Enterprises eye PostgreSQL](/databases/2026/12/18/foo)\n- [#### Oracle squashes critical bug](/security/2026/12/17/bar)\n\nOracle will end support for older Solaris versions.";
+        let clean_reg_md = clean_article_markdown(reg_md);
+        assert!(clean_reg_md.contains("Oracle will end support for older Solaris versions."));
+        assert!(!clean_reg_md.contains("READ MORE"));
+        assert!(!clean_reg_md.contains("Published thu 24 Dec 2026"));
     }
 }

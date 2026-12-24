@@ -952,4 +952,27 @@ Wiz Research collaborated with Google DeepMind to train Gemini Titanium, a front
       '<a href="https://cepr.org/voxeu/columns/tariffs-investment-and-missing-trade-collapse" target="_blank" rel="noopener noreferrer">Tariffs and the missing trade collapse?</a>'
     );
   });
+
+  it("strips Marginal Revolution navigation menu lists from Jina fallback output (Bug 24/12/2026 - Santa)", () => {
+    const rawHtml = `<ul>
+<li><a href="https://marginalrevolution.com/about">About Marginal Revolution</a></li>
+<li><a href="https://marginalrevolution.com/ai-archive/">Archive</a></li>
+<li><a href="https://marginalrevolution.com/books">Our Books</a></li>
+<li><a href="https://marginalrevolution.com/our-textbook">Our Textbook: Modern Principles of Economics</a></li>
+</ul>
+<p>Actual essay about Santa.</p>`;
+    const cleanedHtml = cleanArticleHtml(rawHtml, "Santa: An Interesting Perspective");
+    expect(cleanedHtml).toContain("Actual essay about Santa.");
+    expect(cleanedHtml).not.toContain("About Marginal Revolution");
+    expect(cleanedHtml).not.toContain("Our Textbook");
+
+    const rawMd = `- [About Marginal Revolution](https://marginalrevolution.com/about)
+- [Archive](https://marginalrevolution.com/ai-archive/)
+- [Our Books](https://marginalrevolution.com/books)
+
+Actual essay about Santa.`;
+    const cleanedMd = cleanArticleMarkdown(rawMd, "Santa: An Interesting Perspective");
+    expect(cleanedMd).toContain("Actual essay about Santa.");
+    expect(cleanedMd).not.toContain("About Marginal Revolution");
+  });
 });

@@ -1068,6 +1068,8 @@ pub struct BatchHydrateQuery {
 pub struct BatchHydrateBody {
     pub feed_id: Option<String>,
     pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub unread_only: Option<bool>,
 }
 
 async fn get_batch_hydrate(
@@ -1104,6 +1106,8 @@ async fn post_batch_hydrate(
 ) -> Response {
     let req = body.map(|b| b.0).unwrap_or_default();
     let limit = req.limit.unwrap_or(50).clamp(1, 100);
+    let offset = req.offset.unwrap_or(0).max(0);
+    let unread_only = req.unread_only.unwrap_or(false);
 
     let targets: Vec<(String, String)> = {
         let conn = match state.db.lock_conn() {
@@ -1111,23 +1115,33 @@ async fn post_batch_hydrate(
             Err(e) => return err_500(e),
         };
         if let Some(ref fid) = req.feed_id {
-            conn.prepare(
-                "SELECT fi.id, fi.url FROM feed_items fi WHERE fi.is_full_fetched = 0 AND (fi.media_type != 'video' OR fi.media_type IS NULL) AND fi.feed_id = ?1 ORDER BY fi.published_at DESC LIMIT ?2",
-            )
-            .and_then(|mut s| {
-                let m = s.query_map(params![fid, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                Ok(m.filter_map(Result::ok).collect())
-            })
-            .unwrap_or_default()
+            let sql = if unread_only {
+                "SELECT fi.id, fi.url FROM feed_items fi WHERE fi.is_full_fetched = 0 AND fi.is_read = 0 AND (fi.media_type != 'video' OR fi.media_type IS NULL) AND fi.feed_id = ?1 ORDER BY fi.published_at DESC LIMIT ?2 OFFSET ?3"
+            } else {
+                "SELECT fi.id, fi.url FROM feed_items fi WHERE fi.is_full_fetched = 0 AND (fi.media_type != 'video' OR fi.media_type IS NULL) AND fi.feed_id = ?1 ORDER BY fi.is_read ASC, fi.published_at DESC LIMIT ?2 OFFSET ?3"
+            };
+            conn.prepare(sql)
+                .and_then(|mut s| {
+                    let m = s.query_map(params![fid, limit, offset], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?;
+                    Ok(m.filter_map(Result::ok).collect())
+                })
+                .unwrap_or_default()
         } else {
-            conn.prepare(
-                "SELECT fi.id, fi.url FROM feed_items fi INNER JOIN feeds f ON fi.feed_id = f.id WHERE fi.is_full_fetched = 0 AND (fi.media_type != 'video' OR fi.media_type IS NULL) AND f.auto_full_fetch = 1 ORDER BY fi.published_at DESC LIMIT ?1",
-            )
-            .and_then(|mut s| {
-                let m = s.query_map(params![limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                Ok(m.filter_map(Result::ok).collect())
-            })
-            .unwrap_or_default()
+            let sql = if unread_only {
+                "SELECT fi.id, fi.url FROM feed_items fi INNER JOIN feeds f ON fi.feed_id = f.id WHERE fi.is_full_fetched = 0 AND fi.is_read = 0 AND (fi.media_type != 'video' OR fi.media_type IS NULL) AND f.auto_full_fetch = 1 ORDER BY fi.published_at DESC LIMIT ?1 OFFSET ?2"
+            } else {
+                "SELECT fi.id, fi.url FROM feed_items fi INNER JOIN feeds f ON fi.feed_id = f.id WHERE fi.is_full_fetched = 0 AND (fi.media_type != 'video' OR fi.media_type IS NULL) AND f.auto_full_fetch = 1 ORDER BY fi.is_read ASC, fi.published_at DESC LIMIT ?1 OFFSET ?2"
+            };
+            conn.prepare(sql)
+                .and_then(|mut s| {
+                    let m = s.query_map(params![limit, offset], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?;
+                    Ok(m.filter_map(Result::ok).collect())
+                })
+                .unwrap_or_default()
         }
     };
 

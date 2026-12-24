@@ -743,8 +743,12 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
     ""
   );
 
-  // 15c. Strip Marginal Revolution RSS feed links, translation flags, and FeedBlitz widgets
+  // 15c. Strip Marginal Revolution RSS feed links, navigation menu lists, translation flags, and FeedBlitz widgets
   md = md.replace(/(?:^|\n)\*\s*\[RSS Feed\]\(https?:\/\/(?:feeds\.)?feedblitz\.com[^\)]*\)/gi, "");
+  md = md.replace(
+    /^[ \t]*(?:[-*][ \t]+)?\[(?:About Marginal Revolution|Archive|Our Books|Our Textbook: Modern Principles of Economics|Marginal Revolution University|Interesting People & Sites|Blogs We Like|Contact Us|Our Web Pages|Podcasts?)\]\([^)\n]+\)[ \t]*$\n?/gim,
+    ""
+  );
   md = md.replace(
     /(?:^|\n)(?:\[!\[Image \d+:\s*[a-z-]+\]\([^\)]*\)\s*[A-Za-z\s\(\)]+\]\([^\)]*\)\s*)+/gi,
     ""
@@ -1404,7 +1408,22 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
     ""
   );
 
-  // 9h. Strip Marginal Revolution sidebar widgets, book lists, and translation flags
+  // 9h. Strip Marginal Revolution sidebar widgets, nav menus, book lists, and translation flags
+  html = html.replace(
+    /<ul\b[^>]*>(?:\s*<li\b[^>]*>[\s\S]{0,300}?<\/li>){1,20}\s*<\/ul>/gi,
+    (block) => {
+      const lower = block.toLowerCase();
+      if (
+        lower.includes("about marginal revolution") ||
+        lower.includes("our textbook: modern principles") ||
+        (lower.includes("marginalrevolution.com/about") &&
+          lower.includes("marginalrevolution.com/books"))
+      ) {
+        return "";
+      }
+      return block;
+    }
+  );
   html = html.replace(
     /<div[^>]*(?:sidebar|widget|widget_feedblitz|contact-us|our-books|translation-flags|gtranslate)[^>]*>[\s\S]*?<\/div>/gi,
     ""

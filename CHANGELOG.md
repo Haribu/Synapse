@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.2] - 2026-12-24
+
+### Changed
+- **Unread-First Hydration & Pagination (`rust-engine/src/routes_feeds_items.rs`, `rust-engine/src/sync.rs`):** Ordered both `post_batch_hydrate` and `hydrate_pending_items_for_feed` by `is_read ASC, published_at DESC` so unread articles always hydrate first, added `offset` and `unreadOnly` parameters to `POST /api/feeds/batch-hydrate` to prevent queue starvation behind permanently blocked items, and raised per-feed sync hydration batches to `25`.
+- **Smarter Full-Text Extraction Fallback (`rust-engine/src/extractor.rs`):** Appended `?view=all` on Ars Technica URLs and triggered Jina Reader fallback whenever direct extraction returns `< 250` chars or truncation markers (`continue reading`, `read full article`, `appeared first on`), keeping whichever clean result is longer.
+
+### Fixed
+- **Marginal Revolution Menus & The Register Boilerplate (`rust-engine/src/cleaner.rs`, `src/lib/utils/clean-article.ts`):** Stripped Marginal Revolution Jina fallback navigation menus (`About Marginal Revolution`, `Archive`, `Our Books`, `Our Textbook: Modern Principles of Economics`) in both Rust and client cleaners, plus The Register author figures, `Published ... UTC` timestamps, and `### READ MORE` blocks in Rust.
+
 ## [2.2.1] - 2026-12-24
 
 ### Changed

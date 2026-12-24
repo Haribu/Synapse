@@ -277,7 +277,7 @@ pub async fn sync_single_feed(db: SynapseDb, feed_id: String) -> SyncFeedResult 
         FeedFetchOutcome::NotModified => {
             let _ = db.update_feed_sync_state(&feed.id, etag.as_deref(), last_mod.as_deref(), None, false);
             if feed.auto_full_fetch {
-                hydrate_pending_items_for_feed(&db, &feed.id, 10).await;
+                hydrate_pending_items_for_feed(&db, &feed.id, 25).await;
             }
             SyncFeedResult {
                 feed_id,
@@ -342,7 +342,7 @@ pub async fn sync_single_feed(db: SynapseDb, feed_id: String) -> SyncFeedResult 
             };
 
             if feed.auto_full_fetch {
-                hydrate_pending_items_for_feed(&db, &feed.id, 15).await;
+                hydrate_pending_items_for_feed(&db, &feed.id, 25).await;
             }
 
             let _ = db.update_feed_sync_state(
@@ -399,7 +399,7 @@ async fn hydrate_pending_items_for_feed(db: &SynapseDb, feed_id: &str, limit: us
             return;
         };
         conn.prepare(
-            "SELECT id, url FROM feed_items WHERE feed_id = ?1 AND is_full_fetched = 0 AND (media_type != 'video' OR media_type IS NULL) ORDER BY published_at DESC LIMIT ?2",
+            "SELECT id, url FROM feed_items WHERE feed_id = ?1 AND is_full_fetched = 0 AND (media_type != 'video' OR media_type IS NULL) ORDER BY is_read ASC, published_at DESC LIMIT ?2",
         )
         .and_then(|mut s| {
             let m = s.query_map(rusqlite::params![feed_id, limit as i64], |r| {

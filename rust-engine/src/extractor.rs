@@ -787,26 +787,45 @@ pub fn markdown_to_simple_html(md: &str) -> String {
 }
 
 /// Fetches and extracts an article via direct browser-profile HTTP first, then falls back to
-/// Jina Reader (`https://r.jina.ai/{url}`) when blocked by Cloudflare/403/429/503 or returning
-/// insufficient text (< 120 chars). Always validates the original URL against SSRF rules first.
+/// Jina Reader (`https://r.jina.ai/{url}`) when blocked by Cloudflare/403/429/503, returning
+/// insufficient text (< 250 chars), or containing truncation markers.
+/// Always validates the original URL against SSRF rules first.
 pub async fn fetch_and_extract_article(url: &str) -> Option<ExtractedArticle> {
     if validate_safe_url(url).is_err() {
         return None;
     }
 
-    if let Ok(resp) = safe_fetch_article(url, 5, Duration::from_secs(15)).await {
+    // Request single-page view on multi-page Ars Technica articles
+    let fetch_url = if url.contains("arstechnica.com/") && !url.contains("view=all") {
+        if url.contains('?') {
+            format!("{url}&view=all")
+        } else {
+            format!("{url}?view=all")
+        }
+    } else {
+        url.to_string()
+    };
+
+    let mut direct_ext: Option<ExtractedArticle> = None;
+    if let Ok(resp) = safe_fetch_article(&fetch_url, 5, Duration::from_secs(15)).await {
         if (200..300).contains(&resp.status) {
             let html = String::from_utf8_lossy(&resp.body);
             if let Some(ext) = extract_from_html(&html, Some(&resp.final_url)) {
-                if ext.content_markdown.chars().count() >= 120 {
+                let lower = ext.content_markdown.to_ascii_lowercase();
+                let looks_truncated = ext.content_markdown.chars().count() < 250
+                    || lower.contains("continue reading")
+                    || lower.contains("read full article")
+                    || lower.contains("appeared first on");
+                if !looks_truncated {
                     return Some(ext);
                 }
+                direct_ext = Some(ext);
             }
         }
     }
 
-    // Fallback to Jina Reader proxy for Cloudflare/JS-stub origins (e.g. MalwareTech)
-    let jina_url = format!("https://r.jina.ai/{url}");
+    // Fallback to Jina Reader proxy for Cloudflare/JS-stub origins (e.g. Marginal Revolution, MalwareTech)
+    let jina_url = format!("https://r.jina.ai/{fetch_url}");
     if let Ok(resp) = safe_fetch(&jina_url, None, 3, Duration::from_secs(20)).await {
         if (200..300).contains(&resp.status) {
             let raw_md = String::from_utf8_lossy(&resp.body);
@@ -817,27 +836,33 @@ pub async fn fetch_and_extract_article(url: &str) -> Option<ExtractedArticle> {
                 .unwrap_or_default();
             let cleaned_md = clean_article_markdown(&raw_md);
             if cleaned_md.chars().count() >= 120 && !is_challenge_or_captcha(&title, &cleaned_md) {
-                let html = markdown_to_simple_html(&cleaned_md);
-                return Some(ExtractedArticle {
-                    title: if title.is_empty() {
-                        url.to_string()
-                    } else {
-                        title
-                    },
-                    byline: None,
-                    excerpt: None,
-                    content_html: html,
-                    content_markdown: cleaned_md,
-                    site_name: None,
-                    published_time: None,
-                    canonical_url: Some(clean_url(url)),
-                    video_id: None,
-                });
+                let direct_len = direct_ext
+                    .as_ref()
+                    .map(|e| e.content_markdown.chars().count())
+                    .unwrap_or(0);
+                if cleaned_md.chars().count() > direct_len {
+                    let html = markdown_to_simple_html(&cleaned_md);
+                    return Some(ExtractedArticle {
+                        title: if title.is_empty() {
+                            url.to_string()
+                        } else {
+                            title
+                        },
+                        byline: None,
+                        excerpt: None,
+                        content_html: html,
+                        content_markdown: cleaned_md,
+                        site_name: None,
+                        published_time: None,
+                        canonical_url: Some(clean_url(url)),
+                        video_id: None,
+                    });
+                }
             }
         }
     }
 
-    None
+    direct_ext
 }
 
 #[cfg(test)]
