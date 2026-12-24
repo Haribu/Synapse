@@ -1,6 +1,6 @@
 use crate::api::AppState;
 use crate::backup::{create_database_backup, default_backup_dir, list_backups, verify_live_integrity};
-use crate::cleaner::{clean_article_html_with_title, clean_article_markdown, strip_inline_css_and_scripts};
+use crate::cleaner::{clean_article_html_with_context, clean_article_markdown, strip_inline_css_and_scripts};
 use crate::db::SynapseDb;
 use crate::logger::{get_recent_logs, write_log};
 use crate::opml::{export_opml, parse_opml};
@@ -1138,13 +1138,13 @@ async fn post_admin_rehydrate(
             Ok(c) => c,
             Err(e) => return err_500(e),
         };
-        let rows: Vec<(String, String, Option<String>, Option<String>, Option<String>)> = conn
+        let rows: Vec<(String, String, String, Option<String>, Option<String>, Option<String>)> = conn
             .prepare(
-                "SELECT id, title, snippet, full_content_html, full_content_markdown FROM feed_items WHERE coalesce(published_at, created_at) >= ?1 ORDER BY created_at DESC LIMIT ?2",
+                "SELECT id, title, url, snippet, full_content_html, full_content_markdown FROM feed_items WHERE coalesce(published_at, created_at) >= ?1 ORDER BY created_at DESC LIMIT ?2",
             )
             .and_then(|mut s| {
                 let m = s.query_map(params![cutoff, limit], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
                 })?;
                 Ok(m.filter_map(Result::ok).collect())
             })
@@ -1152,11 +1152,11 @@ async fn post_admin_rehydrate(
 
         let scanned = rows.len();
         let mut cleaned = 0usize;
-        for (id, title, snippet, html, md) in rows {
+        for (id, title, url, snippet, html, md) in rows {
             let new_snippet = snippet.as_deref().map(strip_inline_css_and_scripts);
             let new_html = html
                 .as_deref()
-                .map(|h| clean_article_html_with_title(h, Some(&title)));
+                .map(|h| clean_article_html_with_context(h, Some(&title), Some(&url)));
             let new_md = if new_html != html {
                 new_html
                     .as_deref()

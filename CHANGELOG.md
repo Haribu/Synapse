@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.8] - 2026-12-24
+
+### Added
+- **LLM-Backed RSS Feed Hygiene Audit (`scripts/llm-audit-feeds.ts`, `bun run audit:llm`):** Audits 2 latest articles per non-YouTube RSS feed (~176 articles) via local Ollama (`qwen2.5:7b`) or `--export-chunks` for parallel multi-agent review.
+
+### Fixed
+- **Relative `<img src="/...">` Resolution (`rust-engine/src/cleaner.rs`, `rust-engine/src/extractor.rs`, `rust-engine/src/routes_extra.rs`):** Added `clean_article_html_with_context()` to resolve relative image URLs against the article's base URL across GitHub Security Blog, RAND, Dropbox, 37signals, Daniel Miessler, and Sketchplanations.
+- **Universal Front-Matter, Sponsor & Tail Chrome Truncation (`rust-engine/src/cleaner.rs`):** Driven by an 8-worker parallel LLM audit of 174 articles, stripped Substack footers (`Discussion about this post`, `Ready for more?`, `Get the app`, `Substack is the home for writing`, `Thanks for reading`), Medium top nav (`Sitemap`/`Open in app`/`Write`) and footer (`Rules`/`Terms`/`policy.medium.com`), Check Point (`FILTER BY YEAR`/`SUBSCRIBE TO CYBER INTELLIGENCE REPORTS`), Securelist `Authors` avatar list, The Atlantic cookie/footer, The DFIR Report footer, `Brought to you by` / `Sponsored by` / `Presently sponsored by` sponsor cards, multi-article `</article><article>` bleed, duplicate `<h3>` titles, trailing Register `/tag/` runs, Blogger `BlogThis!`, beehiiv badge, Schneier timestamp footers, and RAND `Topics` lists.
+
 ## [2.2.7] - 2026-12-24
 
 ### Fixed

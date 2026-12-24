@@ -95,6 +95,53 @@ static RE_MD_VENDOR_READY_CTA: Lazy<Regex> = Lazy::new(|| {
 static RE_IMAGE_PROXY_SRC: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?i)\bsrc\s*=\s*["']/_image\?href=([^"'&]+)(?:&[^"']*)?["']"#).unwrap()
 });
+static RE_RELATIVE_IMG_SRC: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)\bsrc\s*=\s*["'](/[^/"'][^"']*)["']"#).unwrap()
+});
+static RE_LEADING_MEDIUM_NAV_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)^(?:<div[^>]*>\s*)*<a\b[^>]*href\s*=\s*["']/sitemap/sitemap\.xml["'][^>]*>.*?</a>[\s\S]{0,1800}?<a\b[^>]*>[^<]*Write[^<]*</a>"#).unwrap()
+});
+static RE_LEADING_CP_FILTER_YEAR_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*FILTER\s+BY\s+YEAR\s*</h[1-6]>\s*<ul\b[^>]*>[\s\S]{0,2000}?</ul>"#).unwrap()
+});
+static RE_LEADING_SECURELIST_AUTHORS_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<p\b[^>]*>\s*Authors\s*</p>\s*<ul\b[^>]*>[\s\S]{0,2500}?avatar_default_[\s\S]{0,1200}?</ul>"#).unwrap()
+});
+static RE_TRAILING_REG_TAGS_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)(?:\s*<a\b[^>]*href\s*=\s*["'][^"']*/tag/[^"']*["'][^>]*>[^<]{1,40}</a>)+\s*$"#).unwrap()
+});
+static RE_TAIL_CUT_PATTERNS: Lazy<Vec<Regex>> = Lazy::new(|| {
+    vec![
+        // Substack universal footers & CTAs
+        Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*Discussion\s+about\s+this\s+post\s*</h[1-6]>"#).unwrap(),
+        Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*Ready\s+for\s+more\??\s*</h[1-6]>"#).unwrap(),
+        Regex::new(r#"(?is)Substack\s+is\s+the\s+home\s+for\s+writing"#).unwrap(),
+        Regex::new(r#"(?is)Thanks\s+for\s+reading\s+[^<]{1,120}!\s*Subscribe\s+for\s+free"#).unwrap(),
+        Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["']https://substack\.com[^"']*["'][^>]*>\s*Get\s+the\s+app"#).unwrap(),
+        // Medium footer
+        Regex::new(r#"(?is)<p>\s*Rules\s*</p>(?:\s*</a>)?[\s\S]{0,600}?policy\.medium\.com"#).unwrap(),
+        // Check Point Research subscribe form
+        Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*SUBSCRIBE\s+TO\s+CYBER\s+INTELLIGENCE\s+REPORTS\s*</h[1-6]>"#).unwrap(),
+        // The Atlantic copyright footer
+        Regex::new(r#"(?is)TheAtlantic\.com\s*©"#).unwrap(),
+        // The DFIR Report copyright footer
+        Regex::new(r#"(?is)©\s*202\d\s+The\s+DFIR\s+Report"#).unwrap(),
+        // WordPress / Humanistic Systems subscribe CTA
+        Regex::new(r#"(?is)Subscribe\s+to\s+get\s+the\s+latest\s+posts\s+sent\s+to\s+your\s+email"#).unwrap(),
+        // VirusTotal / Blogger share bar
+        Regex::new(r#"(?is)<span>\s*BlogThis!\s*</span>"#).unwrap(),
+        // beehiiv / tl;dr sec badge
+        Regex::new(r#"(?is)Powered\s+by\s+beehiiv"#).unwrap(),
+        // Schneier blog metadata footer
+        Regex::new(r#"(?is)Posted\s+on\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}\s+at\s+\d{1,2}:\d{2}"#).unwrap(),
+        // RAND Commentary Topics taxonomy list
+        Regex::new(r#"(?is)<h2\b[^>]*>\s*Topics\s*</h2>\s*<ul\b[^>]*>\s*<li\b[^>]*>\s*<a\b[^>]*href\s*=\s*["']/topics/"#).unwrap(),
+        // Nir and Far author bio card
+        Regex::new(r#"(?is)Hi,\s*I[’']m\s+Nir\."#).unwrap(),
+    ]
+});
+static RE_MULTI_ARTICLE_BLEED: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?is)</article>\s*<article\b"#).unwrap());
 static RE_LEADING_SPONSORED_HEADING_HTML: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?is)<h[1-6]\b[^>]*>[\s\S]{0,450}?</h[1-6]>"#).unwrap());
 static RE_ANCHOR_HREF: Lazy<Regex> =
@@ -412,6 +459,16 @@ pub fn clean_article_html(raw_html: &str) -> String {
 /// duplicate leading `<h1>`/`<h2>` headings matching `expected_title`, nav/breadcrumb lists,
 /// cookie banners, and standalone action/meta links before the first substantive body block.
 pub fn clean_article_html_with_title(raw_html: &str, expected_title: Option<&str>) -> String {
+    clean_article_html_with_context(raw_html, expected_title, None)
+}
+
+/// Same as `clean_article_html_with_title`, plus relative `<img src="/...">` resolution
+/// against `base_url` and universal tail-noise truncation.
+pub fn clean_article_html_with_context(
+    raw_html: &str,
+    expected_title: Option<&str>,
+    base_url: Option<&str>,
+) -> String {
     if raw_html.trim().is_empty() {
         return String::new();
     }
@@ -495,9 +552,13 @@ pub fn clean_article_html_with_title(raw_html: &str, expected_title: Option<&str
         }
     });
     let deduped = deduplicate_html_caption_blocks(without_srcless_imgs.trim());
-    let unproxied = rewrite_image_proxy_urls(&deduped);
+    let without_cp_filter = RE_LEADING_CP_FILTER_YEAR_HTML.replace_all(&deduped, "");
+    let without_sl_authors = RE_LEADING_SECURELIST_AUTHORS_HTML.replace_all(&without_cp_filter, "");
+    let without_medium_head = RE_LEADING_MEDIUM_NAV_HTML.replace(&without_sl_authors, "");
+    let unproxied = rewrite_image_proxy_urls(&without_medium_head, base_url);
     let without_trailing_comments = strip_trailing_comments_html(&unproxied);
-    let without_leading_sponsored = strip_leading_sponsored_block_html(&without_trailing_comments);
+    let without_tail_noise = strip_tail_noise_html(&without_trailing_comments);
+    let without_leading_sponsored = strip_leading_sponsored_block_html(&without_tail_noise);
     strip_leading_chrome_html(&without_leading_sponsored, expected_title)
 }
 
@@ -521,17 +582,64 @@ fn percent_decode_basic(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn rewrite_image_proxy_urls(html: &str) -> String {
-    RE_IMAGE_PROXY_SRC
-        .replace_all(html, |caps: &regex::Captures| {
-            let decoded = percent_decode_basic(&caps[1]);
-            if decoded.starts_with("https://") || decoded.starts_with("http://") {
-                format!(r#"src="{}""#, escape_html_attr(&decoded))
-            } else {
-                caps[0].to_string()
+fn rewrite_image_proxy_urls(html: &str, base_url: Option<&str>) -> String {
+    let step1 = RE_IMAGE_PROXY_SRC.replace_all(html, |caps: &regex::Captures| {
+        let decoded = percent_decode_basic(&caps[1]);
+        if decoded.starts_with("https://") || decoded.starts_with("http://") {
+            format!(r#"src="{}""#, escape_html_attr(&decoded))
+        } else {
+            caps[0].to_string()
+        }
+    });
+    let Some(base) = base_url.and_then(|u| Url::parse(u.trim()).ok()) else {
+        return step1.into_owned();
+    };
+    RE_RELATIVE_IMG_SRC
+        .replace_all(&step1, |caps: &regex::Captures| {
+            let rel = &caps[1];
+            if let Ok(joined) = base.join(rel) {
+                if joined.scheme() == "https" || joined.scheme() == "http" {
+                    return format!(r#"src="{}""#, escape_html_attr(joined.as_str()));
+                }
             }
+            caps[0].to_string()
         })
         .into_owned()
+}
+
+fn strip_tail_noise_html(html: &str) -> String {
+    // 1. Multi-article bleed (e.g. Risk and Cyber trailing unrelated <article> cards)
+    let mut working = if let Some(m) = RE_MULTI_ARTICLE_BLEED.find(html) {
+        let prefix = &html[..m.start() + "</article>".len()];
+        let prefix_plain = RE_HTML_TAG_ANY.replace_all(prefix, " ");
+        if prefix_plain.split_whitespace().count() >= 30 {
+            prefix.to_string()
+        } else {
+            html.to_string()
+        }
+    } else {
+        html.to_string()
+    };
+
+    // 2. Earliest unambiguous end-of-article footer/CTA marker with >= 30 words before it
+    let mut earliest: Option<usize> = None;
+    for re in RE_TAIL_CUT_PATTERNS.iter() {
+        if let Some(m) = re.find(&working) {
+            let prefix = &working[..m.start()];
+            let prefix_plain = RE_HTML_TAG_ANY.replace_all(prefix, " ");
+            if prefix_plain.split_whitespace().count() >= 30 {
+                earliest = Some(earliest.map_or(m.start(), |e| e.min(m.start())));
+            }
+        }
+    }
+    if let Some(cut_at) = earliest {
+        working.truncate(cut_at);
+        working = working.trim_end().to_string();
+    }
+
+    // 3. Trailing Register-style /tag/ link run
+    let stripped_tags = RE_TRAILING_REG_TAGS_HTML.replace(&working, "");
+    stripped_tags.trim_end().to_string()
 }
 
 fn strip_trailing_comments_html(html: &str) -> String {
@@ -589,6 +697,9 @@ fn strip_leading_sponsored_block_html(html: &str) -> String {
             || lower.contains("(sponsor)")
             || lower.contains("[sponsored]")
             || lower.contains("[sponsor]")
+            || lower.contains("brought to you by")
+            || lower.contains("sponsored by")
+            || lower.contains("presently sponsored by")
     }) else {
         return html.to_string();
     };
@@ -675,6 +786,14 @@ fn is_leading_category_tag(text: &str) -> bool {
             | "virtualization"
             | "servers"
             | "networking"
+            | "personal tech"
+            | "devops"
+            | "open source"
+            | "enterprise"
+            | "data center"
+            | "general"
+            | "conference"
+            | "inc"
     )
 }
 
@@ -720,6 +839,9 @@ fn is_leading_cookie_banner(text_lower: &str) -> bool {
         || text_lower.starts_with("manage your tracker preferences")
         || text_lower.starts_with("this website uses cookies")
         || text_lower.starts_with("we value your privacy")
+        || text_lower.starts_with("data sales, sharing, and targeted advertising")
+        || text_lower.starts_with("we may transfer or share your personal information")
+        || text_lower.starts_with("audio playback is not supported on your browser")
 }
 
 fn is_leading_action_or_meta_text(text: &str) -> bool {
@@ -746,6 +868,14 @@ fn is_leading_action_or_meta_text(text: &str) -> bool {
             | "skip to main content"
             | "commentary"
             | "posts"
+            | "read our latest report"
+            | "click here"
+            | "access dfir labs"
+            | "get in touch"
+            | "sitemap"
+            | "open in app"
+            | "write"
+            | "search"
     ) {
         return true;
     }
@@ -915,7 +1045,7 @@ fn prune_leading_chrome_children(
                     continue;
                 }
 
-                if matches!(tag, "h1" | "h2") {
+                if matches!(tag, "h1" | "h2" | "h3") {
                     let h_text = collect_plain_text(child);
                     if let Some(exp) = expected_title_norm {
                         if !exp.is_empty()
@@ -1638,5 +1768,51 @@ mod tests {
         assert!(!reg_partner_clean.contains(">storage<"));
         assert!(!reg_partner_clean.contains("MrinalKochar"));
         assert!(reg_partner_clean.contains("For more than a decade"));
+    }
+
+    #[test]
+    fn resolves_relative_imgs_and_strips_universal_llm_audit_chrome_v228() {
+        let rel_html = r#"<img src="/media/blog/chart.png" alt="Chart"><p>Real article body text here.</p>"#;
+        let rel_clean = clean_article_html_with_context(
+            rel_html,
+            Some("Analytics Agent"),
+            Some("https://github.blog/ai-and-ml/qubot/"),
+        );
+        assert!(rel_clean.contains(r#"src="https://github.blog/media/blog/chart.png""#));
+
+        let filler = "This is substantive prose text repeated enough times to easily exceed thirty words so tail truncation always triggers safely without ever emptying a short post. ".repeat(3);
+
+        let substack = format!("<p>{filler}</p><h4>Discussion about this post</h4><div><h3>Ready for more?</h3><p>Get the app</p></div>");
+        let ss_clean = clean_article_html(&substack);
+        assert!(!ss_clean.contains("Discussion about this post"));
+        assert!(!ss_clean.contains("Ready for more?"));
+        assert!(ss_clean.contains("substantive prose text"));
+
+        let medium = format!(r#"<div><a href="/sitemap/sitemap.xml">Sitemap</a><a href="https://play.google.com/store">Open in app</a><a href="/m/signin">Write</a></div><p>{filler}</p><p>Rules</p></a><a href="https://policy.medium.com/terms">Terms</a>"#);
+        let med_clean = clean_article_html(&medium);
+        assert!(!med_clean.contains("Sitemap"));
+        assert!(!med_clean.contains("policy.medium.com"));
+        assert!(med_clean.contains("substantive prose text"));
+
+        let cp = format!(r#"<h2>FILTER BY YEAR</h2><ul><li><a href="/2026">2026</a></li></ul><p>{filler}</p><h2>SUBSCRIBE TO CYBER INTELLIGENCE REPORTS</h2><p>[contact-form-7 id="1"]</p>"#);
+        let cp_clean = clean_article_html(&cp);
+        assert!(!cp_clean.contains("FILTER BY YEAR"));
+        assert!(!cp_clean.contains("SUBSCRIBE TO CYBER INTELLIGENCE REPORTS"));
+        assert!(cp_clean.contains("substantive prose text"));
+
+        let multi = format!("<article><p>{filler}</p></article><article><p>Unrelated teaser post</p></article>");
+        let multi_clean = clean_article_html(&multi);
+        assert!(multi_clean.contains("substantive prose text"));
+        assert!(!multi_clean.contains("Unrelated teaser post"));
+
+        let dup_h3 = r#"<h3>New Community Resource: Attribution to IP</h3><p>Actual resource description paragraph with enough content.</p>"#;
+        let dup_h3_clean = clean_article_html_with_title(dup_h3, Some("New Community Resource: Attribution to IP"));
+        assert!(!dup_h3_clean.contains("<h3>"));
+        assert!(dup_h3_clean.contains("Actual resource description"));
+
+        let onlycfo = r#"<h3><strong>Brought to you by… <a href="https://numeral.com">Numeral</a></strong></h3><p>Numeral automates sales tax. <a href="https://numeral.com">Learn more</a></p><p>Now here is the real GTM budget analysis.</p>"#;
+        let oc_clean = clean_article_html(&onlycfo);
+        assert!(!oc_clean.contains("Brought to you by"));
+        assert!(oc_clean.contains("real GTM budget analysis"));
     }
 }

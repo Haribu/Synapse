@@ -1,6 +1,6 @@
 {
   "name": "synapse",
-  "version": "2.2.7",
+  "version": "2.2.8",
   "description": "Private, AI-native RSS++ reader, newsletter curator, and research aggregator.",
   "license": "MIT",
   "author": "Harry McLaren",
@@ -39,6 +39,7 @@
     "db:studio": "drizzle-kit studio",
     "rehydrate": "bun scripts/rehydrate.ts",
     "audit:feeds": "bun scripts/audit-feeds.ts",
+    "audit:llm": "bun scripts/llm-audit-feeds.ts",
     "bump": "bun scripts/bump-version.ts",
     "mcp": "bun scripts/mcp-server.ts",
     "hooks:install": "bun scripts/install-hooks.ts"

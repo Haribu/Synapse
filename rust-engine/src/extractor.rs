@@ -758,7 +758,7 @@ pub fn extract_from_html(raw_html: &str, page_url: Option<&str>) -> Option<Extra
     let winning_el = best_el?;
     let mut winning_raw_html = String::with_capacity(4096);
     serialize_filtered_inner_html(*winning_el, &mut winning_raw_html);
-    let content_html = crate::cleaner::clean_article_html_with_title(&winning_raw_html, Some(&title));
+    let content_html = crate::cleaner::clean_article_html_with_context(&winning_raw_html, Some(&title), page_url);
     let content_markdown = html_to_gfm_markdown(&content_html);
 
     if is_challenge_or_captcha(&title, &content_markdown) {
