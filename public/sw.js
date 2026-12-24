@@ -1,5 +1,5 @@
 // Synapse PWA Service Worker
-const CACHE_NAME = "synapse-cache-v5";
+const CACHE_NAME = "synapse-cache-v6";
 const STATIC_ASSETS = [
   "/",
   "/manifest.json",

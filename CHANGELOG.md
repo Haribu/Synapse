@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.6] - 2026-12-24
+
+### Fixed
+- **Return `full_content_html` on `?summary=true` List Queries (`rust-engine/src/db.rs`):** Keep `full_content_markdown` omitted (`NULL`) to preserve compressed payload efficiency while returning `full_content_html` so even stale, un-reloaded mobile PWAs render full articles immediately with zero race condition or snippet truncation.
+- **No-Store Caching on App Shell & Service Worker (`rust-engine/src/auth.rs`, `src/components/PwaRegister.tsx`, `public/sw.js`):** Added `Cache-Control: no-store, no-cache, must-revalidate` for `/`, `/index.html`, `/sw.js`, `/manifest.json`, and `/api/*`; called `reg.update()` with guarded `controllerchange` auto-reload in `PwaRegister.tsx`; bumped `CACHE_NAME` to `synapse-cache-v6`.
+- **Debug-Mode Benchmark Test Threshold (`rust-engine/src/bench.rs`):** Use `2.0` ops/sec minimum in `debug_assertions` builds while keeping `10.0` ops/sec in release builds.
+
 ## [2.2.5] - 2026-12-24
 
 ### Fixed

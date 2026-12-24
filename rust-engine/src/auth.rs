@@ -56,7 +56,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn apply_security_headers(mut resp: Response, is_api: bool) -> Response {
+fn apply_security_headers(mut resp: Response, no_store: bool) -> Response {
     let headers = resp.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -71,7 +71,7 @@ fn apply_security_headers(mut resp: Response, is_api: bool) -> Response {
         header::HeaderName::from_static("permissions-policy"),
         HeaderValue::from_static("camera=(), microphone=(), geolocation=(), browsing-topics=()"),
     );
-    if is_api && !headers.contains_key(header::CACHE_CONTROL) {
+    if no_store && !headers.contains_key(header::CACHE_CONTROL) {
         headers.insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store, no-cache, must-revalidate"),
@@ -88,6 +88,17 @@ pub async fn auth_and_security_middleware(req: Request, next: Next) -> Response 
 pub async fn enforce_auth(req: Request, next: Next, cfg: &AuthConfig) -> Response {
     let path = req.uri().path().to_string();
     let is_api = path.starts_with("/api/");
+    let is_hashed_static = path.starts_with("/_next/static/")
+        || path.starts_with("/fonts/")
+        || path.starts_with("/icons/")
+        || path == "/favicon.ico"
+        || path == "/favicon.svg";
+    let no_store = is_api
+        || !is_hashed_static
+        || path == "/"
+        || path == "/index.html"
+        || path == "/sw.js"
+        || path == "/manifest.json";
 
     // Always permit container health probes and static asset bundles
     if path == "/api/health"
@@ -97,7 +108,7 @@ pub async fn enforce_auth(req: Request, next: Next, cfg: &AuthConfig) -> Respons
         || path == "/manifest.json"
         || path == "/robots.txt"
     {
-        return apply_security_headers(next.run(req).await, is_api);
+        return apply_security_headers(next.run(req).await, no_store);
     }
 
     let headers = req.headers();
@@ -123,7 +134,7 @@ pub async fn enforce_auth(req: Request, next: Next, cfg: &AuthConfig) -> Respons
 
     if let (Some(ref expected), Some(ref provided)) = (&cfg.api_key, &provided_key) {
         if constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
-            let mut resp = apply_security_headers(next.run(req).await, is_api);
+            let mut resp = apply_security_headers(next.run(req).await, no_store);
             resp.headers_mut().insert(
                 header::HeaderName::from_static("x-authenticated-by"),
                 HeaderValue::from_static("synapse-api-key"),
@@ -191,7 +202,7 @@ pub async fn enforce_auth(req: Request, next: Next, cfg: &AuthConfig) -> Respons
         }
     }
 
-    apply_security_headers(next.run(req).await, is_api)
+    apply_security_headers(next.run(req).await, no_store)
 }
 
 #[cfg(test)]

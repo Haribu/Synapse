@@ -914,7 +914,7 @@ impl SynapseDb {
         let conn = self.read_conn.lock().map_err(|_| DbError::LockPoisoned)?;
 
         let content_cols = if filter.summary {
-            "NULL, NULL"
+            "i.full_content_html, NULL"
         } else {
             "i.full_content_html, i.full_content_markdown"
         };
@@ -1022,7 +1022,7 @@ impl SynapseDb {
         if merge_rl_work || merge_rl_starred {
             let seen_urls: HashSet<String> = rows.iter().map(|it| it.url.clone()).collect();
             let rl_content_cols = if filter.summary {
-                "NULL, NULL"
+                "full_content_html, NULL"
             } else {
                 "full_content_html, full_content_markdown"
             };
@@ -1470,7 +1470,7 @@ impl SynapseDb {
             let mut stmt = conn.prepare(
                 r#"
                 SELECT id, url, title, source_feed_item_id, source_context,
-                       NULL, NULL,
+                       full_content_html, NULL,
                        coalesce(is_read, 0), coalesce(is_starred, 0), coalesce(is_work, 0),
                        user_notes, tags, created_at
                 FROM reading_list
