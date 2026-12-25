@@ -1,7 +1,11 @@
 use crate::api::AppState;
 use crate::backup::{create_database_backup, default_backup_dir, list_backups, verify_live_integrity};
-use crate::cleaner::{clean_article_html_with_context, clean_article_markdown, strip_inline_css_and_scripts};
+use crate::cleaner::{
+    clean_article_html_with_context, clean_article_markdown, is_comments_only_content,
+    strip_inline_css_and_scripts,
+};
 use crate::db::SynapseDb;
+use crate::extractor::{fetch_and_extract_article, html_to_gfm_markdown};
 use crate::logger::{get_recent_logs, write_log};
 use crate::opml::{export_opml, parse_opml};
 use crate::ssrf::validate_safe_url;
@@ -1133,7 +1137,7 @@ async fn post_admin_rehydrate(
     let since_hours = req.since_hours.unwrap_or(58).clamp(1, 24 * 365);
     let cutoff = Utc::now().timestamp() - since_hours * 3600;
 
-    let (scanned, cleaned) = {
+    let (scanned, cleaned, comments_targets) = {
         let conn = match state.db.lock_conn() {
             Ok(c) => c,
             Err(e) => return err_500(e),
@@ -1152,15 +1156,14 @@ async fn post_admin_rehydrate(
 
         let scanned = rows.len();
         let mut cleaned = 0usize;
+        let mut comments_targets: Vec<(String, String, String, Option<String>)> = Vec::new();
         for (id, title, url, snippet, html, md) in rows {
             let new_snippet = snippet.as_deref().map(strip_inline_css_and_scripts);
             let new_html = html
                 .as_deref()
                 .map(|h| clean_article_html_with_context(h, Some(&title), Some(&url)));
             let new_md = if new_html != html {
-                new_html
-                    .as_deref()
-                    .map(crate::extractor::html_to_gfm_markdown)
+                new_html.as_deref().map(html_to_gfm_markdown)
             } else {
                 md.as_deref().map(clean_article_markdown)
             };
@@ -1174,9 +1177,63 @@ async fn post_admin_rehydrate(
             {
                 cleaned += 1;
             }
+            if req.refetch.unwrap_or(false) {
+                let corrupted = new_html
+                    .as_deref()
+                    .map(is_comments_only_content)
+                    .unwrap_or(false)
+                    || new_md
+                        .as_deref()
+                        .map(is_comments_only_content)
+                        .unwrap_or(false);
+                if corrupted {
+                    comments_targets.push((id, title, url, new_snippet));
+                }
+            }
         }
-        (scanned, cleaned)
+        (scanned, cleaned, comments_targets)
     };
+
+    let mut refetched = 0usize;
+    if req.refetch.unwrap_or(false) {
+        for (id, title, url, snippet) in comments_targets {
+            let mut repaired: Option<(String, String, i64)> = None;
+            if let Some(ext) = fetch_and_extract_article(&url).await {
+                if !is_comments_only_content(&ext.content_html)
+                    && !is_comments_only_content(&ext.content_markdown)
+                {
+                    repaired = Some((ext.content_html, ext.content_markdown, 1));
+                }
+            }
+            if repaired.is_none() {
+                if let Some(snip) = snippet.as_deref().filter(|s| !s.trim().is_empty()) {
+                    if !is_comments_only_content(snip) {
+                        let fallback_html =
+                            clean_article_html_with_context(snip, Some(&title), Some(&url));
+                        let fallback_md = html_to_gfm_markdown(&fallback_html);
+                        if !fallback_html.trim().is_empty()
+                            && !is_comments_only_content(&fallback_html)
+                        {
+                            repaired = Some((fallback_html, fallback_md, 0));
+                        }
+                    }
+                }
+            }
+            if let Some((new_html, new_md, is_full)) = repaired {
+                if let Ok(conn) = state.db.lock_conn() {
+                    if conn
+                        .execute(
+                            "UPDATE feed_items SET full_content_html = ?1, full_content_markdown = ?2, is_full_fetched = ?3 WHERE id = ?4",
+                            params![new_html, new_md, is_full, id],
+                        )
+                        .is_ok()
+                    {
+                        refetched += 1;
+                    }
+                }
+            }
+        }
+    }
 
     let sync_summary = if sync {
         Some(sync_all_feeds(state.db.clone(), state.sync_telemetry.clone(), 16).await)
@@ -1191,6 +1248,7 @@ async fn post_admin_rehydrate(
             "rehydrate": {
                 "scanned": scanned,
                 "cleaned": cleaned,
+                "refetched": refetched,
                 "refetch": req.refetch.unwrap_or(false),
             },
             "sync": sync_summary,

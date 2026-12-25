@@ -195,7 +195,52 @@ static RE_ANCHOR_HREF: Lazy<Regex> =
 static RE_TRAILING_COMMENTS_HTML: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*comments\s*</h[1-6]>[\s\S]*$"#).unwrap());
 static RE_MD_COMMENT_PERMALINK: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?im)^[ \t]*\[#\]\([^)\n]*commentID=[^)\n]*\)[ \t]*$\n?"#).unwrap()
+    Regex::new(r#"(?im)^[ \t]*\[#\]\([^)\n]*(?:commentID=|permalink to this comment)[^)\n]*\)[ \t]*$\n?"#).unwrap()
+});
+static RE_HTML_COMMENT_PERMALINK: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<p\b[^>]*>\s*\[#\]\([^)]*(?:commentID=|permalink to this comment)[^)]*\)\s*</p>"#).unwrap()
+});
+static RE_PODCAST_BADGE_LINK_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<a\b([^>]+)>\s*(?:<picture[^>]*>[\s\S]{0,600}?</picture>|<img\b([^>]*)/?>)\s*</a>"#).unwrap()
+});
+static RE_PODCAST_BADGE_IMG_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<img\b([^>]*)>"#).unwrap()
+});
+static RE_EMPTY_WRAPPER_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<(?:p|figure)\b[^>]*>\s*</(?:p|figure)>"#).unwrap()
+});
+static RE_PODCAST_BADGE_ALT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:listen|watch(?:\s+and\s+listen)?|subscribe|download|follow)\s+(?:on|via|to|in)\s+(?:apple\s+podcasts?|spotify|youtube|rss|pocket\s+casts?|overcast|google\s+podcasts?|amazon\s+music|audible|castbox|stitcher|soundcloud|itunes)\b").unwrap()
+});
+static RE_PODCAST_BADGE_SRC: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:apple[-_]?podcasts?|listen[-_]?on[-_]?(?:apple|spotify|youtube|google|pocket|overcast)|download[-_]?via[-_]?rss|rss[-_]?(?:badge|button|subscribe)|spotify[-_]?(?:badge|button|listen)|youtube[-_]?(?:badge|button|listen|subscribe))").unwrap()
+});
+static RE_PODCAST_BADGE_HREF: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:podcasts\.apple\.com|open\.spotify\.com/show|feeds\.|/rss(?:\.xml|/)?(?:$|[?#]))").unwrap()
+});
+static RE_MD_PODCAST_BADGE_LINE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?im)^[ \t]*(?:\[!\[([^\]]*)\]\(([^)\n]+)\)\]\([^)\n]+\)|!\[([^\]]*)\]\(([^)\n]+)\))[ \t]*$\n?"#).unwrap()
+});
+static RE_MEDIUM_BYLINE_LINK_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["'][^"']*source=post_page---byline[^"']*["'][^>]*>[\s\S]{0,600}?</a>"#).unwrap()
+});
+static RE_MEDIUM_MIN_READ_BLOCK_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<(?:p|span|div)\b[^>]*>\s*\d{1,3}\s*min\s+read(?:[\s·•|/-]*[^<]{0,40})?\s*</(?:p|span|div)>"#).unwrap()
+});
+static RE_MEDIUM_DASH_SEP_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<(?:p|span)\b[^>]*>\s*(?:--|·|•)\s*</(?:p|span)>"#).unwrap()
+});
+static RE_MD_MEDIUM_MASTHEAD_LINE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?im)^[ \t]*(?:!\[[^\]]*\]\([^)\n]*(?:miro\.medium\.com/v2/resize:fill:|cdn-images-1\.medium\.com/fit/c/)[^)\n]*\)|\[[^\]]+\]\([^)\n]*source=post_page---byline[^)\n]*\)|\d{1,3}\s*min\s+read[^\n]{0,40}|--|·)[ \t]*$\n?").unwrap()
+});
+static RE_JINA_SKIP_NAV_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)^\s*<p\b[^>]*>\s*<a\b[^>]*>Skip to (?:main )?content</a>\s*##\s*Site Navigation\s*</p>(?:\s*<p\b[^>]*>[\s\S]{0,400}?</p>){0,6}"#).unwrap()
+});
+static RE_JINA_SKIP_NAV_MD: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)^\s*\[Skip to (?:main )?content\]\([^)]+\)\s*#{1,6}\s*Site Navigation[\s\S]{0,1200}?\n\n").unwrap()
+});
+static RE_SKIP_CONTENT_HREF_MD: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?im)^[ \t]*\[Skip to (?:main )?content\]\([^)\n]+\)[ \t]*(?:##[ \t]*Site Navigation)?[ \t]*$\n?").unwrap()
 });
 static RE_MD_TRAILING_COMMENTS: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?im)(?:^|\n)(?:[-*][ \t]+\[print\]\([^)\n]+\)\s*\n+)?#{1,6}[ \t]+comments[ \t]*\n[\s\S]*$"#).unwrap()
@@ -609,7 +654,13 @@ pub fn clean_article_html_with_context(
     let without_medium_head = RE_LEADING_MEDIUM_NAV_HTML.replace(&without_sl_authors, "");
     let without_reg_ad = RE_REG_AD_HTML.replace_all(&without_medium_head, "");
     let without_med_caption = RE_MEDIUM_IMG_CAPTION_HTML.replace_all(&without_reg_ad, "");
-    let without_ars_comments = RE_ARS_COMMENTS_LINK_HTML.replace_all(&without_med_caption, "");
+    let without_med_byline = RE_MEDIUM_BYLINE_LINK_HTML.replace_all(&without_med_caption, "");
+    let without_med_readtime = RE_MEDIUM_MIN_READ_BLOCK_HTML.replace_all(&without_med_byline, "");
+    let without_med_dash = RE_MEDIUM_DASH_SEP_HTML.replace_all(&without_med_readtime, "");
+    let without_skip_nav = RE_JINA_SKIP_NAV_HTML.replace(&without_med_dash, "");
+    let without_comment_p = RE_HTML_COMMENT_PERMALINK.replace_all(&without_skip_nav, "");
+    let without_podcast_badges = strip_podcast_badges_html(&without_comment_p);
+    let without_ars_comments = RE_ARS_COMMENTS_LINK_HTML.replace_all(&without_podcast_badges, "");
     let without_reg_dup_author = RE_REG_DUP_AUTHOR_DIV_HTML.replace_all(&without_ars_comments, "");
     let without_u42_clock = RE_UNIT42_CLOCK_HTML.replace_all(&without_reg_dup_author, "");
     let without_u42_rel = RE_UNIT42_RELATED_PRODUCTS_HTML.replace_all(&without_u42_clock, "");
@@ -623,6 +674,96 @@ pub fn clean_article_html_with_context(
     let without_tail_noise = strip_tail_noise_html(&without_trailing_comments);
     let without_leading_sponsored = strip_leading_sponsored_block_html(&without_tail_noise);
     strip_leading_chrome_html(&without_leading_sponsored, expected_title)
+}
+
+fn strip_podcast_badges_html(html: &str) -> String {
+    let is_badge_attrs = |attrs: &str| -> bool {
+        let lower = attrs.to_ascii_lowercase();
+        let has_alt_or_title_match = (lower.contains("alt=") || lower.contains("title="))
+            && RE_PODCAST_BADGE_ALT.is_match(attrs);
+        let has_src_match = lower.contains("src=") && RE_PODCAST_BADGE_SRC.is_match(attrs);
+        has_alt_or_title_match || has_src_match
+    };
+
+    let step1 = RE_PODCAST_BADGE_LINK_HTML.replace_all(html, |caps: &regex::Captures| {
+        let a_attrs = &caps[1];
+        let img_attrs = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+        let full = &caps[0];
+        let href_is_podcast = RE_PODCAST_BADGE_HREF.is_match(a_attrs);
+        if href_is_podcast || is_badge_attrs(img_attrs) || RE_PODCAST_BADGE_ALT.is_match(full) || RE_PODCAST_BADGE_SRC.is_match(full) {
+            String::new()
+        } else {
+            full.to_string()
+        }
+    });
+
+    let step2 = RE_PODCAST_BADGE_IMG_HTML.replace_all(&step1, |caps: &regex::Captures| {
+        if is_badge_attrs(&caps[1]) {
+            String::new()
+        } else {
+            caps[0].to_string()
+        }
+    });
+
+    RE_EMPTY_WRAPPER_HTML.replace_all(&step2, "").into_owned()
+}
+
+fn is_small_leading_avatar_img(el: &scraper::node::Element) -> bool {
+    if el.name() != "img" {
+        return false;
+    }
+    let width = el
+        .attr("width")
+        .and_then(|w| w.trim().trim_end_matches("px").parse::<u32>().ok());
+    let height = el
+        .attr("height")
+        .and_then(|h| h.trim().trim_end_matches("px").parse::<u32>().ok());
+    if width.map(|w| w <= 96).unwrap_or(false) || height.map(|h| h <= 96).unwrap_or(false) {
+        return true;
+    }
+    let src = el.attr("src").unwrap_or("").to_ascii_lowercase();
+    src.contains("miro.medium.com/v2/resize:fill:")
+        || src.contains("cdn-images-1.medium.com/fit/c/")
+        || src.contains("logo")
+        || src.contains("avatar")
+        || src.contains("icon")
+        || src.contains("gravatar")
+}
+
+/// Detects comments-only extractions (e.g. Marginal Revolution pages where Readability/Jina
+/// captured the `Comments` thread instead of the post body).
+pub fn is_comments_only_content(raw: &str) -> bool {
+    if raw.trim().is_empty() {
+        return false;
+    }
+    let plain = RE_HTML_TAG_ANY.replace_all(raw, " ");
+    let collapsed = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let head: String = collapsed.chars().take(600).collect::<String>().to_ascii_lowercase();
+    let head_trimmed = head.trim_start();
+
+    if head_trimmed.starts_with("comments")
+        || head_trimmed.starts_with("## comments")
+        || head_trimmed.starts_with("# comments")
+        || head_trimmed.starts_with("### comments")
+        || (head_trimmed.starts_with("print") && head_trimmed.contains("comments"))
+        || (head_trimmed.starts_with("* [print](") && head_trimmed.contains("comments"))
+        || (head_trimmed.starts_with("- [print](") && head_trimmed.contains("comments"))
+    {
+        return true;
+    }
+
+    let raw_head: String = raw.chars().take(1200).collect::<String>().to_ascii_lowercase();
+    if raw_head.contains("commentid=") || raw_head.contains("permalink to this comment") {
+        let words_before_comments = head_trimmed
+            .find("comments")
+            .map(|idx| head_trimmed[..idx].split_whitespace().count())
+            .unwrap_or(0);
+        if words_before_comments < 30 {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn strip_leading_match_within(html: &str, re: &Regex, max_start: usize) -> String {
@@ -927,6 +1068,8 @@ fn is_leading_action_or_meta_text(text: &str) -> bool {
         lower.as_str(),
         "--"
             | "—"
+            | "·"
+            | "•"
             | "share"
             | "print"
             | "save"
@@ -955,7 +1098,7 @@ fn is_leading_action_or_meta_text(text: &str) -> bool {
     ) {
         return true;
     }
-    if lower.contains("min read") && lower.len() <= 45 {
+    if lower.contains("min read") && lower.len() <= 60 {
         return true;
     }
     if lower.starts_with("published ") && lower.contains("utc") && lower.len() <= 60 {
@@ -1198,7 +1341,16 @@ fn prune_leading_chrome_children(
                     continue;
                 }
 
-                if matches!(tag, "table" | "pre" | "blockquote" | "iframe" | "img" | "figure") {
+                if tag == "img" {
+                    if is_small_leading_avatar_img(el) {
+                        continue;
+                    }
+                    *stopped = true;
+                    serialize_html_node(child, out);
+                    continue;
+                }
+
+                if matches!(tag, "table" | "pre" | "blockquote" | "iframe" | "figure") {
                     *stopped = true;
                     serialize_html_node(child, out);
                     continue;
@@ -1509,7 +1661,23 @@ pub fn clean_article_markdown(raw_md: &str) -> String {
     let without_md_reg_rm = RE_REG_READ_MORE_MD.replace_all(&without_md_trailing_comments, "\n\n");
     let without_md_reg_pub = RE_REG_PUBLISHED_MD.replace_all(&without_md_reg_rm, "");
     let without_md_fa = RE_MD_FA_ACTION.replace_all(&without_md_reg_pub, "");
-    let collapsed = RE_EXCESS_NEWLINES.replace_all(without_md_fa.trim(), "\n\n");
+    let without_md_skip_nav = RE_JINA_SKIP_NAV_MD.replace(&without_md_fa, "");
+    let without_md_skip_line = RE_SKIP_CONTENT_HREF_MD.replace_all(&without_md_skip_nav, "");
+    let without_md_podcast = RE_MD_PODCAST_BADGE_LINE.replace_all(&without_md_skip_line, |caps: &regex::Captures| {
+        let alt = caps.get(1).or_else(|| caps.get(3)).map(|m| m.as_str()).unwrap_or("");
+        let src = caps.get(2).or_else(|| caps.get(4)).map(|m| m.as_str()).unwrap_or("");
+        let full = &caps[0];
+        if RE_PODCAST_BADGE_ALT.is_match(alt)
+            || RE_PODCAST_BADGE_SRC.is_match(src)
+            || RE_PODCAST_BADGE_HREF.is_match(full)
+        {
+            String::new()
+        } else {
+            full.to_string()
+        }
+    });
+    let without_md_medium = RE_MD_MEDIUM_MASTHEAD_LINE.replace_all(&without_md_podcast, "");
+    let collapsed = RE_EXCESS_NEWLINES.replace_all(without_md_medium.trim(), "\n\n");
     let without_front_matter = strip_leading_front_matter_noise(&collapsed);
     deduplicate_consecutive_blocks(&without_front_matter)
 }
@@ -2062,5 +2230,57 @@ mod tests {
         assert!(!ss_clean.contains("Start your Substack"));
         assert!(!ss_clean.contains("substack.com/tos"));
         assert!(ss_clean.contains("substantive prose text"));
+    }
+
+    #[test]
+    fn strips_podcast_badges_medium_bylines_comments_only_and_atlantic_skip_nav() {
+        // 1. Podcast/platform subscribe badges (HTML & Markdown) — preserve editorial images
+        let podcast_html = r#"
+          <p>Weekly update notes from Oslo.</p>
+          <p><a href="https://podcasts.apple.com/podcast/id123"><img src="https://example.com/apple-podcasts-badge.png" alt="Listen on Apple Podcasts"></a></p>
+          <p><a href="https://www.youtube.com/@troyhunt"><img src="https://example.com/yt.png" alt="Watch and Listen on YouTube"></a></p>
+          <p><a href="https://open.spotify.com/show/abc123"><img src="https://example.com/sp.png" alt="Listen on Spotify"></a></p>
+          <p><a href="https://feeds.example.com/rss"><img src="https://example.com/rss.png" alt="Download via RSS"></a></p>
+          <p><img src="https://example.com/spotify-architecture.png" alt="Spotify engineering diagram"></p>
+        "#;
+        let pc_clean = clean_article_html(podcast_html);
+        assert!(!pc_clean.contains("Listen on Apple Podcasts"));
+        assert!(!pc_clean.contains("Watch and Listen on YouTube"));
+        assert!(!pc_clean.contains("Listen on Spotify"));
+        assert!(!pc_clean.contains("Download via RSS"));
+        assert!(pc_clean.contains("Spotify engineering diagram"));
+        assert!(pc_clean.contains("Weekly update notes from Oslo."));
+
+        let podcast_md = "Weekly update notes from Oslo.\n\n[![Listen on Apple Podcasts](https://example.com/ap.png)](https://podcasts.apple.com/podcast/id123)\n\n![Spotify engineering diagram](https://example.com/spotify-architecture.png)";
+        let pc_md_clean = clean_article_markdown(podcast_md);
+        assert!(!pc_md_clean.contains("Listen on Apple Podcasts"));
+        assert!(pc_md_clean.contains("Spotify engineering diagram"));
+
+        // 2. Medium publication byline masthead (even after subtitle h2) — keep article By: line
+        let netflix_html = r#"<div><h2>Subtitle dek for the post</h2><div><a href="https://netflixtechblog.medium.com/?source=post_page---byline--68e747e53371"><img alt="Netflix TechBlog" height="32" src="https://miro.medium.com/v2/resize:fill:64:64/icon.png"></a><a href="https://netflixtechblog.medium.com/?source=post_page---byline--68e747e53371">Netflix Technology Blog</a></div><p>13 min read2 hours ago</p><p>--</p><p>By: Gerard Taylor, George Pesmazoglou</p><p>Everything in Netflix Ads today hangs off a chain of relationships.</p></div>"#;
+        let nf_clean = clean_article_html(netflix_html);
+        assert!(!nf_clean.contains("source=post_page---byline"));
+        assert!(!nf_clean.contains("13 min read2 hours ago"));
+        assert!(!nf_clean.contains("<p>--</p>"));
+        assert!(nf_clean.contains("By: Gerard Taylor"));
+        assert!(nf_clean.contains("Everything in Netflix Ads"));
+
+        // 3. Comments-only detection & titled comment permalinks
+        let mr_comments_html = r#"<ul><li><a href="https://marginalrevolution.com/post.html#print">print</a></li></ul><h2>Comments</h2><h3>Scott Sumner</h3><p>[#](https://marginalrevolution.com/post.html?commentID=161097823 "Permalink to this comment")</p>"#;
+        assert!(is_comments_only_content(mr_comments_html));
+        assert!(is_comments_only_content("print\n\n## Comments\n\nScott Sumner\n\n[#](https://marginalrevolution.com/post.html?commentID=161097823 \"Permalink to this comment\")"));
+        assert!(!is_comments_only_content("<p>This is a full article with lots of prose about economics and markets before any discussion of comments appears at the end.</p>"));
+
+        let perm_md = "Great post.\n\n[#](https://marginalrevolution.com/post.html?commentID=161097823 \"Permalink to this comment\")\n\nNext paragraph.";
+        let perm_clean = clean_article_markdown(perm_md);
+        assert!(!perm_clean.contains("commentID=161097823"));
+        assert!(perm_clean.contains("Great post."));
+
+        // 4. The Atlantic Jina Skip to content ## Site Navigation
+        let atl_md = "[Skip to content](https://www.theatlantic.com/international/2026/12/foo/#main-content) ## Site Navigation\n\nActual Atlantic article body paragraph with substantive prose.";
+        let atl_md_clean = clean_article_markdown(atl_md);
+        assert!(!atl_md_clean.contains("Skip to content"));
+        assert!(!atl_md_clean.contains("Site Navigation"));
+        assert!(atl_md_clean.contains("Actual Atlantic article body"));
     }
 }

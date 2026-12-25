@@ -1,5 +1,6 @@
 use crate::cleaner::{
     clean_article_html, clean_article_markdown, clean_url, decode_html_entities,
+    is_comments_only_content,
 };
 use crate::ssrf::{resolve_and_validate_url, safe_fetch, safe_fetch_article, validate_safe_url};
 use std::time::Duration;
@@ -761,7 +762,10 @@ pub fn extract_from_html(raw_html: &str, page_url: Option<&str>) -> Option<Extra
     let content_html = crate::cleaner::clean_article_html_with_context(&winning_raw_html, Some(&title), page_url);
     let content_markdown = html_to_gfm_markdown(&content_html);
 
-    if is_challenge_or_captcha(&title, &content_markdown) {
+    if is_challenge_or_captcha(&title, &content_markdown)
+        || is_comments_only_content(&content_html)
+        || is_comments_only_content(&content_markdown)
+    {
         return None;
     }
 
@@ -787,7 +791,7 @@ fn escape_html_text(s: &str) -> String {
 /// Lightweight Markdown-to-HTML converter for Jina Reader fallback output.
 /// Converts headings, paragraphs, unordered/ordered list items, blockquotes, and inline links/bold.
 pub fn markdown_to_simple_html(md: &str) -> String {
-    let re_link = Regex::new(r"\[([^\]]+)\]\((https?://[^)\s]+)\)").unwrap();
+    let re_link = Regex::new(r#"\[([^\]]+)\]\((https?://[^)\s]+)(?:\s+"[^"]*")?\)"#).unwrap();
     let mut out = String::with_capacity(md.len() + 256);
 
     for raw_block in md.split("\n\n") {
@@ -878,17 +882,7 @@ pub async fn fetch_and_extract_article(url: &str) -> Option<ExtractedArticle> {
                 .map(|s| s.trim().to_string())
                 .unwrap_or_default();
             let cleaned_md = clean_article_markdown(&raw_md);
-            let head_lower: String = cleaned_md
-                .trim_start()
-                .chars()
-                .take(160)
-                .collect::<String>()
-                .to_ascii_lowercase();
-            let is_comments_only = head_lower.starts_with("## comments")
-                || head_lower.starts_with("# comments")
-                || head_lower.starts_with("### comments")
-                || ((head_lower.starts_with("* [print](") || head_lower.starts_with("- [print]("))
-                    && head_lower.contains("comments"));
+            let is_comments_only = is_comments_only_content(&cleaned_md);
             if cleaned_md.chars().count() >= 120
                 && !is_comments_only
                 && !is_challenge_or_captcha(&title, &cleaned_md)
@@ -1021,5 +1015,17 @@ mod tests {
         assert!(art.content_html.contains("research paper on economics"));
         assert!(!art.content_html.contains("luzh"));
         assert!(!art.content_html.contains("Long rant comment thread"));
+    }
+
+    #[test]
+    fn rejects_comments_only_html_and_converts_titled_markdown_links() {
+        let comments_only = r#"<html><head><title>Monday assorted links</title></head><body><article><ul><li><a href="https://marginalrevolution.com/post.html#print">print</a></li></ul><h2>Comments</h2><p>Scott Sumner commented on bowling maps and bookstores.</p></article></body></html>"#;
+        assert!(extract_from_html(comments_only, Some("https://marginalrevolution.com/post.html")).is_none());
+
+        let md_titled = r#"Read the [titled link](https://example.com/post "Tooltip title") today."#;
+        let html = markdown_to_simple_html(md_titled);
+        assert!(html.contains(r#"href="https://example.com/post""#));
+        assert!(html.contains(">titled link</a>"));
+        assert!(!html.contains("Tooltip title"));
     }
 }

@@ -1010,4 +1010,37 @@ Actual essay about Santa.`;
     expect(regClean).not.toContain("MICROSOFT ECOSYSTEM REPORTER");
     expect(regClean).toContain("Microsoft closed out 2026");
   });
+
+  it("strips podcast subscribe badges, Medium byline mastheads, comment permalinks, and Atlantic skip nav (v2.2.11)", () => {
+    const podcastHtml = `<p>Weekly update notes from Oslo.</p><p><a href="https://podcasts.apple.com/podcast/id123"><img src="https://example.com/apple-podcasts-badge.png" alt="Listen on Apple Podcasts"></a></p><p><a href="https://open.spotify.com/show/abc123"><img src="https://example.com/sp.png" alt="Listen on Spotify"></a></p><p><img src="https://example.com/spotify-architecture.png" alt="Spotify engineering diagram"></p>`;
+    const pcClean = cleanArticleHtml(podcastHtml, "Weekly Update 535");
+    expect(pcClean).not.toContain("Listen on Apple Podcasts");
+    expect(pcClean).not.toContain("Listen on Spotify");
+    expect(pcClean).toContain("Spotify engineering diagram");
+    expect(pcClean).toContain("Weekly update notes from Oslo.");
+
+    const podcastMd = `Weekly update notes from Oslo.\n\n[![Listen on Apple Podcasts](https://example.com/ap.png)](https://podcasts.apple.com/podcast/id123)\n\n![Spotify engineering diagram](https://example.com/spotify-architecture.png)`;
+    const pcMdClean = cleanArticleMarkdown(podcastMd, "Weekly Update 535");
+    expect(pcMdClean).not.toContain("Listen on Apple Podcasts");
+    expect(pcMdClean).toContain("Spotify engineering diagram");
+
+    const netflixHtml = `<div><a href="https://netflixtechblog.medium.com/?source=post_page---byline--68e747e53371"><img alt="Netflix TechBlog" height="32" src="https://miro.medium.com/v2/resize:fill:64:64/icon.png"></a><a href="https://netflixtechblog.medium.com/?source=post_page---byline--68e747e53371">Netflix Technology Blog</a><p>13 min read2 hours ago</p><p>--</p><p>By: Gerard Taylor, George Pesmazoglou</p><p>Everything in Netflix Ads today hangs off a chain of relationships.</p></div>`;
+    const nfClean = cleanArticleHtml(netflixHtml, "Building a Real-Time Ads Entity Graph");
+    expect(nfClean).not.toContain("source=post_page---byline");
+    expect(nfClean).not.toContain("13 min read2 hours ago");
+    expect(nfClean).not.toContain("<p>--</p>");
+    expect(nfClean).toContain("By: Gerard Taylor");
+    expect(nfClean).toContain("Everything in Netflix Ads");
+
+    const permMd = `Great post.\n\n[#](https://marginalrevolution.com/post.html?commentID=161097823 "Permalink to this comment")\n\nNext paragraph.`;
+    const permClean = cleanArticleMarkdown(permMd, "Monday assorted links");
+    expect(permClean).not.toContain("commentID=161097823");
+    expect(permClean).toContain("Great post.");
+
+    const atlMd = `[Skip to content](https://www.theatlantic.com/international/2026/12/foo/#main-content) ## Site Navigation\n\nActual Atlantic article body paragraph with substantive prose.`;
+    const atlMdClean = cleanArticleMarkdown(atlMd, "Netanyahu’s Violent Gamble");
+    expect(atlMdClean).not.toContain("Skip to content");
+    expect(atlMdClean).not.toContain("Site Navigation");
+    expect(atlMdClean).toContain("Actual Atlantic article body");
+  });
 });

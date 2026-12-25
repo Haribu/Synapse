@@ -37,7 +37,9 @@ const PAYWALL_RE =
 const TRUNCATED_RE =
   /(?:appeared first on|continue reading|read the full|\[\.\.\.\]|\[…\])/i;
 const BOILERPLATE_RE =
-  /(?:'s avatar|substackcdn\.com\/image\/fetch\/[^"']*w_(?:32|36|40),h_(?:32|36|40)|referrerpolicy=["']>|@media\s+[^{]+\{)/i;
+  /(?:'s avatar|substackcdn\.com\/image\/fetch\/[^"']*w_(?:32|36|40),h_(?:32|36|40)|referrerpolicy=["']>|@media\s+[^{]+\{|\b(?:listen|watch(?:\s+and\s+listen)?|subscribe|download|follow)\s+(?:on|via|to|in)\s+(?:apple\s+podcasts?|spotify|youtube|rss|pocket\s+casts?|overcast|google\s+podcasts?)\b|source=post_page---byline)/i;
+const COMMENTS_ONLY_HEAD_RE =
+  /^(?:\s*(?:print|comments)\b[\s\S]{0,120})?(?:<h[1-6][^>]*>\s*comments\s*<\/h[1-6]>|commentid=|permalink to this comment)/i;
 const NAV_KW_RE =
   /\b(?:home|about|blog|news|sign\s*in|log\s*in|subscribe|search|archive|demo|contact|products|solutions|categories|menu|skip\s+to)\b/i;
 const LEADING_ACTION_RE =
@@ -186,7 +188,13 @@ async function main() {
         reason = "Publisher subscription gate detected";
       } else if (BOILERPLATE_RE.test(html)) {
         status = "EXTRACTION_BOILERPLATE";
-        reason = "Avatar/chrome/CSS leak detected in HTML";
+        reason = "Avatar/badge/byline/CSS leak detected in HTML";
+      } else if (
+        COMMENTS_ONLY_HEAD_RE.test(html.slice(0, 600)) ||
+        COMMENTS_ONLY_HEAD_RE.test(md.slice(0, 600))
+      ) {
+        status = "EXTRACTION_BOILERPLATE";
+        reason = "Comments-only extraction detected at article head";
       } else if (brokenImg) {
         status = "BROKEN_IMG";
         reason = brokenImg;

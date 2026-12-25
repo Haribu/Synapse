@@ -10,10 +10,22 @@ async function main() {
   const args = process.argv.slice(2);
   const refetch = args.includes("--refetch");
   const noSync = args.includes("--no-sync");
+  const sinceIdx = args.indexOf("--since-hours");
+  let sinceHours: number | undefined;
+  if (sinceIdx !== -1 && args[sinceIdx + 1]) {
+    const parsed = parseInt(args[sinceIdx + 1], 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      sinceHours = parsed;
+    }
+  }
 
   const baseUrl = resolveBaseUrl();
   console.log(`[Synapse Rehydrate] Triggering targeted rehydration on ${baseUrl}...`);
   if (refetch) console.log(`  Mode: Full network re-fetch enabled (--refetch)`);
+  if (sinceHours) console.log(`  Window: Last ${sinceHours} hours (--since-hours ${sinceHours})`);
+
+  const payload: Record<string, unknown> = { refetch, sync: !noSync };
+  if (sinceHours !== undefined) payload.sinceHours = sinceHours;
 
   try {
     const res = await authenticatedFetch(
@@ -21,7 +33,7 @@ async function main() {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refetch, sync: !noSync }),
+        body: JSON.stringify(payload),
       },
       "Synapse-Rehydrate/1.0"
     );
@@ -35,12 +47,19 @@ async function main() {
     const data = await res.json();
     console.log(`[Synapse Rehydrate] ✓ Success!`);
     if (data.rehydrate) {
-      console.log(`  Total Targeted Articles: ${data.rehydrate.totalTargeted}`);
-      console.log(`  Cleaned & Updated in DB: ${data.rehydrate.cleanedStoredCount}`);
-      console.log(`  Full Re-fetched Articles: ${data.rehydrate.refetchedCount}`);
-      console.log(`  Videos Auto-Tagged: ${data.rehydrate.videosTaggedCount}`);
-      console.log(`  Entities Decoded: ${data.rehydrate.entitiesDecodedCount}`);
-      console.log(`  Duration: ${data.rehydrate.durationMs}ms`);
+      const r = data.rehydrate;
+      console.log(`  Scanned: ${r.scanned ?? r.totalTargeted ?? 0}`);
+      console.log(`  Cleaned & Updated in DB: ${r.cleaned ?? r.cleanedStoredCount ?? 0}`);
+      console.log(`  Re-fetched / Repaired: ${r.refetched ?? r.refetchedCount ?? 0}`);
+      if (r.videosTaggedCount !== undefined) {
+        console.log(`  Videos Auto-Tagged: ${r.videosTaggedCount}`);
+      }
+      if (r.entitiesDecodedCount !== undefined) {
+        console.log(`  Entities Decoded: ${r.entitiesDecodedCount}`);
+      }
+      if (r.durationMs !== undefined) {
+        console.log(`  Duration: ${r.durationMs}ms`);
+      }
     }
     if (data.sync) {
       console.log(

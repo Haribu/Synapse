@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.11] - 2026-12-25
+
+### Fixed
+- **Podcast & Platform Subscribe Badges (`rust-engine/src/cleaner.rs`, `src/lib/utils/clean-article.ts`):** Strip inline `Listen on Apple Podcasts`, `Watch and Listen on YouTube`, `Listen on Spotify`, and `Download via RSS` badge images/links (plus empty `<p>`/`<figure>` wrappers) without touching legitimate editorial images.
+- **Medium Byline Masthead Chrome (`rust-engine/src/cleaner.rs`, `src/lib/utils/clean-article.ts`):** Strip `source=post_page---byline` avatar/publication links, squished read-time metadata (e.g. `13 min read2 hours ago`), and standalone `--` / `·` separators even after subtitle `<h2>` elements while preserving article `By:` author lines (fixes `Netflix TechBlog`, `Anton Chuvakin`, `Detect FYI`).
+- **Comments-Only Extraction, Titled Permalinks & Atlantic Skip Nav (`rust-engine/src/cleaner.rs`, `rust-engine/src/extractor.rs`, `src/lib/utils/clean-article.ts`):** Added `is_comments_only_content()` rejection in both HTML and Jina extraction paths, supported optional quoted titles in `markdown_to_simple_html` links, stripped titled `[#](...commentID=...)` comment permalinks, and stripped Jina `Skip to content ## Site Navigation` leading chrome (`The Atlantic Global`).
+- **Targeted Rehydrate Repair (`rust-engine/src/routes_extra.rs`, `scripts/rehydrate.ts`):** When `refetch: true`, `POST /api/admin/rehydrate` now re-fetches comments-only items (falling back to non-comments RSS snippet when upstream still fails) and returns `refetched` count; `scripts/rehydrate.ts` now supports `--since-hours <n>`.
+- **Feed Audit Coverage (`scripts/audit-feeds.ts`):** Added podcast subscribe badge, Medium byline link, and comments-only head detection to `bun run audit:feeds`.
+
 ## [2.2.10] - 2026-12-25
 
 ### Fixed

@@ -878,6 +878,48 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
     ""
   );
 
+  // 15q. Strip podcast/platform subscribe badges (Apple Podcasts, Spotify, YouTube, RSS)
+  md = md.replace(
+    /^[ \t]*(?:\[!\[([^\]]*)\]\(([^)\n]+)\)\]\(([^)\n]+)\)|!\[([^\]]*)\]\(([^)\n]+)\))[ \t]*$\n?/gim,
+    (full, a1, s1, h1, a2, s2) => {
+      const alt = String(a1 || a2 || "");
+      const src = String(s1 || s2 || "");
+      const href = String(h1 || "");
+      const altMatch =
+        /\b(?:listen|watch(?:\s+and\s+listen)?|subscribe|download|follow)\s+(?:on|via|to|in)\s+(?:apple\s+podcasts?|spotify|youtube|rss|pocket\s+casts?|overcast|google\s+podcasts?|amazon\s+music|audible|castbox|stitcher|soundcloud|itunes)\b/i.test(
+          alt
+        );
+      const srcMatch =
+        /(?:apple[-_]?podcasts?|listen[-_]?on[-_]?(?:apple|spotify|youtube|google|pocket|overcast)|download[-_]?via[-_]?rss|rss[-_]?(?:badge|button|subscribe)|spotify[-_]?(?:badge|button|listen)|youtube[-_]?(?:badge|button|listen|subscribe))/i.test(
+          src
+        );
+      const hrefMatch = /(?:podcasts\.apple\.com|open\.spotify\.com\/show|feeds\.|\/rss(?:\.xml|\/)?(?:$|[?#]))/i.test(
+        href
+      );
+      return altMatch || srcMatch || hrefMatch ? "" : full;
+    }
+  );
+
+  // 15r. Strip Medium byline masthead lines, squished read-time glue, and standalone '--' separators
+  md = md.replace(
+    /^[ \t]*(?:!\[[^\]]*\]\([^)\n]*(?:miro\.medium\.com\/v2\/resize:fill:|cdn-images-1\.medium\.com\/fit\/c\/)[^)\n]*\)|\[[^\]]+\]\([^)\n]*source=post_page---byline[^)\n]*\)|\d{1,3}\s*min\s+read[^\n]{0,40}|--|·)[ \t]*$\n?/gim,
+    ""
+  );
+
+  // 15s. Strip Marginal Revolution comment permalinks and Jina Skip to content ## Site Navigation
+  md = md.replace(
+    /^[ \t]*\[#\]\([^)\n]*(?:commentID=|permalink to this comment)[^)\n]*\)[ \t]*$\n?/gim,
+    ""
+  );
+  md = md.replace(
+    /^\s*(?:\[Skip to (?:main )?content\]\([^)]+\)\s*)?#{1,6}\s*Site Navigation[\s\S]{0,1200}?\n\n/i,
+    ""
+  );
+  md = md.replace(
+    /^[ \t]*\[Skip to (?:main )?content\]\([^)\n]+\)[ \t]*(?:##[ \t]*Site Navigation)?[ \t]*$\n?/gim,
+    ""
+  );
+
   // 16. Repair missing whitespace before/after inline markdown links (e.g. "The Register[revealed](...) problems")
   md = md.replace(/([A-Za-z0-9])(\[[A-Za-z0-9][^\]]*\]\(https?:\/\/[^)]+\))/g, "$1 $2");
   md = md.replace(/(?<=[A-Za-z0-9])([_*])(\[[A-Za-z0-9][^\]]*\]\(https?:\/\/[^)]+\))/g, "$1 $2");
@@ -1639,6 +1681,55 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
   );
   html = html.replace(
     /(?:<p>)?\s*(?:Share This Article|Explore our brands|An Informa TechTarget Publication|Dark Reading Resource Library)[\s\S]*$/gi,
+    ""
+  );
+
+  // 9i-11. Strip podcast/platform subscribe badges, Medium byline mastheads, Atlantic Jina skip nav, and comment permalinks
+  html = html.replace(
+    /<a\b([^>]+)>\s*(?:<picture[^>]*>[\s\S]{0,600}?<\/picture>|<img\b([^>]*)\/?>)\s*<\/a>/gi,
+    (full, aAttrs: string, imgAttrs: string = "") => {
+      const hrefMatch =
+        /(?:podcasts\.apple\.com|open\.spotify\.com\/show|feeds\.|\/rss(?:\.xml|\/)?(?:$|[?#]))/i.test(
+          aAttrs
+        );
+      const altMatch =
+        /(?:alt|title)\s*=\s*["'][^"']*\b(?:listen|watch(?:\s+and\s+listen)?|subscribe|download|follow)\s+(?:on|via|to|in)\s+(?:apple\s+podcasts?|spotify|youtube|rss|pocket\s+casts?|overcast|google\s+podcasts?|amazon\s+music|audible|castbox|stitcher|soundcloud|itunes)\b[^"']*["']/i.test(
+          full
+        );
+      const srcMatch =
+        /(?:apple[-_]?podcasts?|listen[-_]?on[-_]?(?:apple|spotify|youtube|google|pocket|overcast)|download[-_]?via[-_]?rss|rss[-_]?(?:badge|button|subscribe)|spotify[-_]?(?:badge|button|listen)|youtube[-_]?(?:badge|button|listen|subscribe))/i.test(
+          imgAttrs || full
+        );
+      return hrefMatch || altMatch || srcMatch ? "" : full;
+    }
+  );
+  html = html.replace(/<img\b([^>]*)>/gi, (full, attrs: string) => {
+    const altMatch =
+      /(?:alt|title)\s*=\s*["'][^"']*\b(?:listen|watch(?:\s+and\s+listen)?|subscribe|download|follow)\s+(?:on|via|to|in)\s+(?:apple\s+podcasts?|spotify|youtube|rss|pocket\s+casts?|overcast|google\s+podcasts?|amazon\s+music|audible|castbox|stitcher|soundcloud|itunes)\b[^"']*["']/i.test(
+        attrs
+      );
+    const srcMatch =
+      /(?:apple[-_]?podcasts?|listen[-_]?on[-_]?(?:apple|spotify|youtube|google|pocket|overcast)|download[-_]?via[-_]?rss|rss[-_]?(?:badge|button|subscribe)|spotify[-_]?(?:badge|button|listen)|youtube[-_]?(?:badge|button|listen|subscribe))/i.test(
+        attrs
+      );
+    return altMatch || srcMatch ? "" : full;
+  });
+  html = html.replace(/<(?:p|figure)\b[^>]*>\s*<\/(?:p|figure)>/gi, "");
+  html = html.replace(
+    /<a\b[^>]*href\s*=\s*["'][^"']*source=post_page---byline[^"']*["'][^>]*>[\s\S]{0,600}?<\/a>/gi,
+    ""
+  );
+  html = html.replace(
+    /<(?:p|span|div)\b[^>]*>\s*\d{1,3}\s*min\s+read(?:[\s·•|/-]*[^<]{0,40})?\s*<\/(?:p|span|div)>/gi,
+    ""
+  );
+  html = html.replace(/<(?:p|span)\b[^>]*>\s*(?:--|·|•)\s*<\/(?:p|span)>/gi, "");
+  html = html.replace(
+    /^\s*<p\b[^>]*>\s*<a\b[^>]*>Skip to (?:main )?content<\/a>\s*##\s*Site Navigation\s*<\/p>(?:\s*<p\b[^>]*>[\s\S]{0,400}?<\/p>){0,6}/i,
+    ""
+  );
+  html = html.replace(
+    /<p\b[^>]*>\s*\[#\]\([^)]*(?:commentID=|permalink to this comment)[^)]*\)\s*<\/p>/gi,
     ""
   );
 
