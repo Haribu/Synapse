@@ -8,6 +8,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.rust
+    security_opt:
+      - no-new-privileges:true
     environment:
       - SYNAPSE_DB_PATH=/app/data/synapse.db
       - SYNAPSE_BACKUP_DIR=/app/backups

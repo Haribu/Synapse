@@ -18,6 +18,8 @@ FROM gcr.io/distroless/cc-debian12:nonroot
 WORKDIR /app
 COPY --from=builder /build/target/release/synapse-rs /app/synapse-rs
 
+USER nonroot:nonroot
+
 ENV RUST_LOG=info
 ENV SYNAPSE_DB_PATH=/app/data/synapse.db
 ENV SYNAPSE_PORT=3000
