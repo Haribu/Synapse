@@ -64,6 +64,33 @@ static RE_MEDIUM_IMG_CAPTION_HTML: Lazy<Regex> = Lazy::new(|| {
 static RE_LEADING_TITLE_H12_HTML: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?is)<h[12]\b[^>]*>([\s\S]{1,400}?)</h[12]>"#).unwrap()
 });
+static RE_MR_SUB_THANKYOU_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<p\b[^>]*>\s*Thank-you!\s+You['’]ve\s+been\s+successfully\s+added\s+to\s+the\s+Marginal\s+Revolution\s+email\s+subscription\s+list\.[\s\S]{0,300}?</p>"#).unwrap()
+});
+static RE_ARS_COMMENTS_LINK_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["'][^"']*#comments["'][^>]*>\s*\d+\s+Comments?\s*</a>"#).unwrap()
+});
+static RE_FA_NEW_ISSUE_BANNER_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<p\b[^>]*>\s*New\s+Issue\s+Out\s*</p>[\s\S]{0,800}?Read\s+Now\s*</a>"#).unwrap()
+});
+static RE_REG_DUP_AUTHOR_DIV_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<div\b[^>]*>\s*<span\b[^>]*>[^<]{2,50}</span>\s*<a\b[^>]*href\s*=\s*["']https?://(?:www\.)?theregister\.com/author/[^"']*["'][^>]*>[\s\S]{0,250}?</a>(?:\s*<span\b[^>]*>[^<]{2,80}</span>)?\s*</div>"#).unwrap()
+});
+static RE_LEADING_SPONSORED_P_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<p\b[^>]*>\s*(?:<a\b[^>]*>\s*)?(?:<strong\b[^>]*>\s*)?(?:Presently\s+sponsored\s+by|Sponsored\s+by|Brought\s+to\s+you\s+by):?[\s\S]{0,450}?</p>"#).unwrap()
+});
+static RE_UNIT42_CLOCK_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<span\b[^>]*>\s*<img\b[^>]*icon-clock\.svg[^>]*>[\s\S]{0,200}?min\s+read\s*</span>"#).unwrap()
+});
+static RE_UNIT42_RELATED_PRODUCTS_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<span\b[^>]*>\s*Related\s+Products\s*</span>\s*<div\b[^>]*>[\s\S]{0,1200}?unit42\.paloaltonetworks\.com/product-category/[\s\S]{0,1200}?</div>"#).unwrap()
+});
+static RE_ATLANTIC_ON_UL_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<ul\b[^>]*>\s*<li\b[^>]*>\s*\[x\]\s*On\s*</li>\s*</ul>"#).unwrap()
+});
+static RE_ETHYCA_P_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?is)<p\b[^>]*>\s*<a\b[^>]*ethyca\.com[^>]*>[\s\S]{0,120}?</a>\s*</p>"#).unwrap()
+});
 static RE_ARS_STORY_SETTINGS: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?is)Story text\s+Size\s+Width[\s\S]{0,220}?(?:Learn more\]\([^)]+\)|Subscribers only)\s*").unwrap()
 });
@@ -111,13 +138,13 @@ static RE_LEADING_MEDIUM_NAV_HTML: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?is)^(?:<div[^>]*>\s*)*<a\b[^>]*href\s*=\s*["']/sitemap/sitemap\.xml["'][^>]*>.*?</a>[\s\S]{0,1800}?<a\b[^>]*>[^<]*Write[^<]*</a>"#).unwrap()
 });
 static RE_LEADING_CP_FILTER_YEAR_HTML: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*FILTER\s+BY\s+YEAR\s*</h[1-6]>(?:\s*</div>)*\s*<ul\b[^>]*>[\s\S]{0,2000}?</ul>"#).unwrap()
+    Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*FILTER\s+BY\s+YEAR\s*</h[1-6]>(?:\s*</div>)*\s*<ul\b[^>]*>[\s\S]*?</ul>"#).unwrap()
 });
 static RE_LEADING_SECURELIST_AUTHORS_HTML: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?is)<p\b[^>]*>\s*Authors\s*</p>\s*<ul\b[^>]*>[\s\S]{0,2500}?avatar_default_[\s\S]{0,1200}?</ul>"#).unwrap()
 });
 static RE_TRAILING_REG_TAGS_HTML: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?is)(?:\s*<a\b[^>]*href\s*=\s*["'][^"']*/tag/[^"']*["'][^>]*>[^<]{1,40}</a>)+\s*$"#).unwrap()
+    Regex::new(r#"(?is)(?:<div\b[^>]*>\s*<span\b[^>]*>(?:\s*<a\b[^>]*href\s*=\s*["'][^"']*/tag/[^"']*["'][^>]*>[^<]{1,60}</a>)+\s*</span>\s*</div>|(?:\s*<a\b[^>]*href\s*=\s*["'][^"']*/tag/[^"']*["'][^>]*>[^<]{1,60}</a>)+)(\s*</article>)?\s*$"#).unwrap()
 });
 static RE_TAIL_CUT_PATTERNS: Lazy<Vec<Regex>> = Lazy::new(|| {
     vec![
@@ -127,12 +154,22 @@ static RE_TAIL_CUT_PATTERNS: Lazy<Vec<Regex>> = Lazy::new(|| {
         Regex::new(r#"(?is)Substack\s+is\s+the\s+home\s+for\s+writing"#).unwrap(),
         Regex::new(r#"(?is)Thanks\s+for\s+reading\s+[^<]{1,120}!\s*Subscribe\s+for\s+free"#).unwrap(),
         Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["']https://substack\.com[^"']*["'][^>]*>\s*Get\s+the\s+app"#).unwrap(),
+        Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["']https://substack\.com/tos["'][^>]*>\s*Terms\s*</a>"#).unwrap(),
+        Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["']https://substack\.com/signup\?[^"']*utm_content=footer[^"']*["'][^>]*>\s*Start\s+your\s+Substack\s*</a>"#).unwrap(),
         // Medium footer
         Regex::new(r#"(?is)<p>\s*Rules\s*</p>(?:\s*</a>)?[\s\S]{0,600}?policy\.medium\.com"#).unwrap(),
+        Regex::new(r#"(?is)<a\b[^>]*>\s*<p>\s*(?:Help|Press)\s*</p>\s*</a>[\s\S]{0,1800}?policy\.medium\.com"#).unwrap(),
+        Regex::new(r#"(?is)<a\b[^>]*href\s*=\s*["']https://policy\.medium\.com/medium-privacy-policy-[^"']*["']"#).unwrap(),
+        // Marginal Revolution tail share/print lists
+        Regex::new(r#"(?is)<ul\b[^>]*>\s*<li\b[^>]*>\s*<a\b[^>]*href\s*=\s*["']https?://(?:www\.)?facebook\.com/sharer[^"']*["'][^>]*>\s*Facebook\s*</a>"#).unwrap(),
+        Regex::new(r#"(?is)<ul\b[^>]*>\s*<li\b[^>]*>\s*<a\b[^>]*href\s*=\s*["'][^"']*#print["'][^>]*>\s*print\s*</a>\s*</li>\s*</ul>\s*$"#).unwrap(),
+        // Unit 42 Contact us / Under Attack? footer
+        Regex::new(r#"(?is)<a\b[^>]*>\s*Contact\s+us\s*</a>[\s\S]{0,300}?unit42/contact-unit42"#).unwrap(),
         // Check Point Research subscribe form
         Regex::new(r#"(?is)<h[1-6]\b[^>]*>\s*SUBSCRIBE\s+TO\s+CYBER\s+INTELLIGENCE\s+REPORTS\s*</h[1-6]>"#).unwrap(),
-        // The Atlantic copyright footer
+        // The Atlantic copyright & reCAPTCHA footers
         Regex::new(r#"(?is)TheAtlantic\.com\s*©"#).unwrap(),
+        Regex::new(r#"(?is)<p\b[^>]*>\s*This\s+site\s+is\s+protected\s+by\s+reCAPTCHA"#).unwrap(),
         // The DFIR Report copyright footer
         Regex::new(r#"(?is)©\s*202\d\s+The\s+DFIR\s+Report"#).unwrap(),
         // WordPress / Humanistic Systems subscribe CTA
@@ -561,16 +598,40 @@ pub fn clean_article_html_with_context(
         }
     });
     let deduped = deduplicate_html_caption_blocks(without_srcless_imgs.trim());
-    let without_cp_filter = RE_LEADING_CP_FILTER_YEAR_HTML.replace_all(&deduped, "");
+    let without_cp_filter = RE_LEADING_CP_FILTER_YEAR_HTML.replace_all(&deduped, |caps: &regex::Captures| {
+        if caps[0].len() <= 20_000 {
+            String::new()
+        } else {
+            caps[0].to_string()
+        }
+    });
     let without_sl_authors = RE_LEADING_SECURELIST_AUTHORS_HTML.replace_all(&without_cp_filter, "");
     let without_medium_head = RE_LEADING_MEDIUM_NAV_HTML.replace(&without_sl_authors, "");
     let without_reg_ad = RE_REG_AD_HTML.replace_all(&without_medium_head, "");
     let without_med_caption = RE_MEDIUM_IMG_CAPTION_HTML.replace_all(&without_reg_ad, "");
-    let unproxied = rewrite_image_proxy_urls(&without_med_caption, base_url);
+    let without_ars_comments = RE_ARS_COMMENTS_LINK_HTML.replace_all(&without_med_caption, "");
+    let without_reg_dup_author = RE_REG_DUP_AUTHOR_DIV_HTML.replace_all(&without_ars_comments, "");
+    let without_u42_clock = RE_UNIT42_CLOCK_HTML.replace_all(&without_reg_dup_author, "");
+    let without_u42_rel = RE_UNIT42_RELATED_PRODUCTS_HTML.replace_all(&without_u42_clock, "");
+    let without_atlantic_on = RE_ATLANTIC_ON_UL_HTML.replace_all(&without_u42_rel, "");
+    let without_ethyca = RE_ETHYCA_P_HTML.replace_all(&without_atlantic_on, "");
+    let without_mr_thankyou = strip_leading_match_within(&without_ethyca, &RE_MR_SUB_THANKYOU_HTML, 800);
+    let without_fa_issue = strip_leading_match_within(&without_mr_thankyou, &RE_FA_NEW_ISSUE_BANNER_HTML, 800);
+    let without_lead_sp_p = strip_leading_match_within(&without_fa_issue, &RE_LEADING_SPONSORED_P_HTML, 800);
+    let unproxied = rewrite_image_proxy_urls(&without_lead_sp_p, base_url);
     let without_trailing_comments = strip_trailing_comments_html(&unproxied);
     let without_tail_noise = strip_tail_noise_html(&without_trailing_comments);
     let without_leading_sponsored = strip_leading_sponsored_block_html(&without_tail_noise);
     strip_leading_chrome_html(&without_leading_sponsored, expected_title)
+}
+
+fn strip_leading_match_within(html: &str, re: &Regex, max_start: usize) -> String {
+    if let Some(m) = re.find(html) {
+        if m.start() <= max_start {
+            return format!("{}{}", &html[..m.start()], &html[m.end()..]);
+        }
+    }
+    html.to_string()
 }
 
 fn percent_decode_basic(s: &str) -> String {
@@ -648,8 +709,8 @@ fn strip_tail_noise_html(html: &str) -> String {
         working = working.trim_end().to_string();
     }
 
-    // 3. Trailing Register-style /tag/ link run
-    let stripped_tags = RE_TRAILING_REG_TAGS_HTML.replace(&working, "");
+    // 3. Trailing Register-style /tag/ link run (preserving closing </article> if present)
+    let stripped_tags = RE_TRAILING_REG_TAGS_HTML.replace(&working, "$1");
     stripped_tags.trim_end().to_string()
 }
 
@@ -805,6 +866,7 @@ fn is_leading_category_tag(text: &str) -> bool {
             | "general"
             | "conference"
             | "inc"
+            | "opinion"
     )
 }
 
@@ -889,6 +951,7 @@ fn is_leading_action_or_meta_text(text: &str) -> bool {
             | "open in app"
             | "write"
             | "search"
+            | "privacy policy"
     ) {
         return true;
     }
@@ -1163,11 +1226,12 @@ fn strip_leading_chrome_html(html: &str, expected_title: Option<&str>) -> String
             let mut cut_end: Option<usize> = None;
             for caps in RE_LEADING_TITLE_H12_HTML.captures_iter(html) {
                 let m = caps.get(0).unwrap();
-                if m.start() > 2200 {
+                if m.start() > 4500 {
                     break;
                 }
                 let inner_plain = RE_HTML_TAG_ANY.replace_all(&caps[1], " ");
-                if normalize_title_key(&inner_plain) == exp {
+                let h_norm = normalize_title_key(&inner_plain);
+                if h_norm == exp || (exp.len() >= 20 && h_norm.starts_with(exp)) {
                     let after_plain = RE_HTML_TAG_ANY.replace_all(&html[m.end()..], " ");
                     if after_plain.split_whitespace().count() >= 40 {
                         cut_end = Some(m.end());
@@ -1899,5 +1963,104 @@ mod tests {
         assert!(!cp_clean.contains("FILTER BY YEAR"));
         assert!(!cp_clean.contains(">2025<"));
         assert!(cp_clean.contains("substantive prose text"));
+    }
+
+    #[test]
+    fn strips_v2210_overnight_audit_universal_chrome() {
+        let filler = "This is substantive prose text repeated enough times to easily exceed forty words so every tail and duplicate-title truncation rule triggers safely without ever emptying a short article body. ".repeat(4);
+
+        // 1. Marginal Revolution thank-you banner + Facebook/print tail
+        let mr = format!(
+            r#"<p>Thank-you! You've been successfully added to the Marginal Revolution email subscription list. # Santa</p><p>{filler}</p><ul><li><a href="https://www.facebook.com/sharer/sharer.php?u=x">Facebook</a></li></ul><ul><li><a href="https://marginalrevolution.com/post.html#print">print</a></li></ul>"#
+        );
+        let mr_clean = clean_article_html(&mr);
+        assert!(!mr_clean.contains("successfully added"));
+        assert!(!mr_clean.contains("Facebook"));
+        assert!(!mr_clean.contains("#print"));
+        assert!(mr_clean.contains("substantive prose text"));
+
+        // 2. Ars Technica trailing N Comments link
+        let ars = format!(
+            r#"<p>{filler}</p><div><a href="https://arstechnica.com/science/foo/#comments" title="7 comments"> 7 Comments </a></div>"#
+        );
+        let ars_clean = clean_article_html(&ars);
+        assert!(!ars_clean.contains("7 Comments"));
+        assert!(ars_clean.contains("substantive prose text"));
+
+        // 3. Foreign Affairs New Issue Out banner
+        let fa = format!(
+            r#"<div><p>New Issue Out</p><p><a href="/issues/2027">January/February 2027</a></p><a href="/issues/2027?ecw=hwg_maggiebanner">Read Now</a></div><article><p>{filler}</p></article>"#
+        );
+        let fa_clean = clean_article_html(&fa);
+        assert!(!fa_clean.contains("New Issue Out"));
+        assert!(!fa_clean.contains("Read Now"));
+        assert!(fa_clean.contains("substantive prose text"));
+
+        // 4. Medium privacy-policy tail + truncated title prefix match past 2,200 chars
+        let pad = "<div>".repeat(250);
+        let med = format!(
+            r#"{pad}<div>Detect FYI</div><h1>When AI Joins the Intrusion Chain - Full Title Here</h1><p>{filler}</p><div><a href="https://policy.medium.com/medium-privacy-policy-f03bf92035c9"><p>Privacy</p></a></div>"#
+        );
+        let med_clean = clean_article_html_with_title(&med, Some("When AI Joins the Intrusion Chain"));
+        assert!(!med_clean.contains("Detect FYI"));
+        assert!(!med_clean.contains("medium-privacy-policy"));
+        assert!(med_clean.contains("substantive prose text"));
+
+        // 5. Check Point FILTER BY YEAR > 2000 chars
+        let cp_pad = " \t\n".repeat(900);
+        let cp = format!(
+            r#"<div><h2>FILTER BY YEAR</h2></div><ul>{cp_pad}<li><a href="https://research.checkpoint.com/2026/">2026</a></li></ul><p>{filler}</p>"#
+        );
+        let cp_clean = clean_article_html(&cp);
+        assert!(!cp_clean.contains("FILTER BY YEAR"));
+        assert!(cp_clean.contains("substantive prose text"));
+
+        // 6. The Register duplicated author div after long dek, OPINION tag, trailing tag box
+        let reg = format!(
+            r#"<article><p>OPINION</p><p>Feds take legacy alert system offline as researchers report possible theft of staff phone numbers and messages</p><div><span>Carly Page</span><a href="https://www.theregister.com/author/carly-page"><span>Carly</span><span>Page</span></a></div><p>{filler}</p><div><span><a href="/tag/security">security</a><a href="/tag/cyber-crime">cyber-crime</a></span></div></article>"#
+        );
+        let reg_clean = clean_article_html(&reg);
+        assert!(!reg_clean.contains(">OPINION<"));
+        assert!(!reg_clean.contains("Carly Page"));
+        assert!(!reg_clean.contains("/tag/security"));
+        assert!(reg_clean.contains("Feds take legacy alert system"));
+        assert!(reg_clean.contains("substantive prose text"));
+
+        // 7. Troy Hunt leading <p> sponsor block
+        let th = format!(
+            r#"<p><a href="https://report-uri.com/?src=troyhunt.com"><strong>Presently sponsored by:</strong> Report URI</a></p><p>{filler}</p>"#
+        );
+        let th_clean = clean_article_html(&th);
+        assert!(!th_clean.contains("Presently sponsored by"));
+        assert!(th_clean.contains("substantive prose text"));
+
+        // 8. Unit 42 clock + Related Products + Contact us / Under Attack?
+        let u42 = format!(
+            r#"<div><span><img alt="Clock Icon" src="https://unit42.paloaltonetworks.com/icon-clock.svg"><span>4</span> min read</span><span>Related Products</span><div><a href="https://unit42.paloaltonetworks.com/product-category/unit-42-threat-intel-services/">Services</a></div><p>{filler}</p><a href="https://example.com/sales">Contact us</a><a href="https://www.paloaltonetworks.com/unit42/contact-unit42">Under Attack?</a></div>"#
+        );
+        let u42_clean = clean_article_html(&u42);
+        assert!(!u42_clean.contains("icon-clock.svg"));
+        assert!(!u42_clean.contains("Related Products"));
+        assert!(!u42_clean.contains("Under Attack?"));
+        assert!(u42_clean.contains("substantive prose text"));
+
+        // 9. The Atlantic On / Privacy Policy / Ethyca / reCAPTCHA
+        let atl = format!(
+            r#"<ul><li>[x] On</li></ul><p><a href="https://www.theatlantic.com/privacy-policy/">Privacy Policy</a></p><p><a href="https://www.ethyca.com/janus">Consent powered by Ethyca</a></p><p>{filler}</p><p>This site is protected by reCAPTCHA and the Google Privacy Policy apply</p>"#
+        );
+        let atl_clean = clean_article_html(&atl);
+        assert!(!atl_clean.contains("[x] On"));
+        assert!(!atl_clean.contains("Ethyca"));
+        assert!(!atl_clean.contains("reCAPTCHA"));
+        assert!(atl_clean.contains("substantive prose text"));
+
+        // 10. Substack footer (Terms + Start your Substack)
+        let ss = format!(
+            r#"<p>{filler}</p><div><a href="https://substack.com/tos">Terms</a><a href="https://substack.com/signup?utm_content=footer">Start your Substack</a></div>"#
+        );
+        let ss_clean = clean_article_html(&ss);
+        assert!(!ss_clean.contains("Start your Substack"));
+        assert!(!ss_clean.contains("substack.com/tos"));
+        assert!(ss_clean.contains("substantive prose text"));
     }
 }

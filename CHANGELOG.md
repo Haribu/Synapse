@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.10] - 2026-12-25
+
+### Fixed
+- **10 Universal Hygiene Rules from 1,000-Article Overnight Audit (`rust-engine/src/cleaner.rs`):**
+  - Marginal Revolution: strip leading email subscription thank-you banner and trailing `Facebook`/`#print` share lists.
+  - Ars Technica: strip trailing `<a href="...#comments">N Comments</a>` links.
+  - Foreign Affairs: strip leading `New Issue Out` / `Read Now` promo banner.
+  - Medium (`Detect FYI`, `Netflix TechBlog`, `Anton Chuvakin`): match `policy.medium.com/medium-privacy-policy-` and `Help`/`Press` footers regardless of `Rules` order; widen duplicate `<h1>`/`<h2>` masthead search window to 4,500 chars with truncated-title prefix matching.
+  - Check Point Research: remove the `{0,2000}?` regex limit on `FILTER BY YEAR` `<ul>` blocks (replaced with lazy `[\s\S]*?` + 20 KB replacement cap).
+  - The Register: strip duplicated author byline `<div>` blocks even after long deks, add `opinion` to leading category tags, and strip trailing `<div><span><a href="/tag/...">` boxes while preserving `</article>`.
+  - Troy Hunt: strip leading `<p>` sponsor blocks (`Presently sponsored by`, `Sponsored by`, `Brought to you by`).
+  - Unit 42: strip leading `icon-clock.svg` read-time and `Related Products` chrome, plus trailing `Contact us` / `Under Attack?` links.
+  - The Atlantic Global: strip leading `[x] On`, `Privacy Policy`, and Ethyca consent banners, plus trailing reCAPTCHA footer.
+  - Substack: strip trailing `Terms` (`substack.com/tos`) and `Start your Substack` (`utm_content=footer`) footers.
+
 ## [2.2.9] - 2026-12-24
 
 ### Added

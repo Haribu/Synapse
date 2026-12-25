@@ -1677,7 +1677,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-rs"
-version = "2.2.9"
+version = "2.2.10"
 dependencies = [
  "ammonia",
  "axum",
