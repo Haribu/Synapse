@@ -15,7 +15,7 @@
  *   bun scripts/bump-version.ts major    # 1.0.0 -> 2.0.0
  */
 
-import { readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
 import { execSync } from "child_process";
 import { fileURLToPath } from "url";
@@ -25,6 +25,8 @@ const pkgPath = resolve(rootDir, "package.json");
 const versionFilePath = resolve(rootDir, "src/lib/version.ts");
 const readmePath = resolve(rootDir, "README.md");
 const changelogPath = resolve(rootDir, "CHANGELOG.md");
+const cargoTomlPath = resolve(rootDir, "rust-engine/Cargo.toml");
+const cargoLockPath = resolve(rootDir, "rust-engine/Cargo.lock");
 
 function getGitCommit(): string {
   try {
@@ -121,6 +123,27 @@ export const COPYRIGHT_NOTICE = \`© \${COPYRIGHT_YEAR} \${COPYRIGHT_OWNER}\`;
 
   writeFileSync(versionFilePath, versionFileContent, "utf-8");
   console.log(`✓ Updated src/lib/version.ts`);
+
+  // 2b. Synchronize Rust engine Cargo.toml and Cargo.lock
+  if (existsSync(cargoTomlPath)) {
+    const cargoToml = readFileSync(cargoTomlPath, "utf-8");
+    const updatedCargoToml = cargoToml.replace(
+      /(\[package\][\s\S]*?^version\s*=\s*")[^"]+(")/m,
+      `$1${nextVersion}$2`
+    );
+    writeFileSync(cargoTomlPath, updatedCargoToml, "utf-8");
+    console.log(`✓ Updated rust-engine/Cargo.toml`);
+  }
+
+  if (existsSync(cargoLockPath)) {
+    const cargoLock = readFileSync(cargoLockPath, "utf-8");
+    const updatedCargoLock = cargoLock.replace(
+      /(name\s*=\s*"synapse-rs"\r?\nversion\s*=\s*")[^"]+(")/,
+      `$1${nextVersion}$2`
+    );
+    writeFileSync(cargoLockPath, updatedCargoLock, "utf-8");
+    console.log(`✓ Updated rust-engine/Cargo.lock`);
+  }
 
   // 3. Update README.md version badge if present
   try {
