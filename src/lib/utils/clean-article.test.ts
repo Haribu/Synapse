@@ -1043,4 +1043,124 @@ Actual essay about Santa.`;
     expect(atlMdClean).not.toContain("Site Navigation");
     expect(atlMdClean).toContain("Actual Atlantic article body");
   });
+
+  it("strips leading The Register /tag/ links without wiping the article body", () => {
+    const leadingTagMd = `[floppy](https://www.theregister.com/tag/floppy) [retro](https://www.theregister.com/tag/retro)\n\n${"A tech support engineer constructed a towering wall of vintage floppy disks to hide his desk from his manager. ".repeat(6)}`;
+    const cleanedMd = cleanArticleMarkdown(
+      leadingTagMd,
+      "Tech support chap built The Great Wall of Floppy Disks"
+    );
+    expect(cleanedMd).not.toContain("theregister.com/tag/");
+    expect(cleanedMd).toContain("towering wall of vintage floppy disks");
+
+    const leadingTagHtml = `<p><a href="https://www.theregister.com/tag/floppy">floppy</a> <a href="https://www.theregister.com/tag/retro">retro</a></p><p>${"A tech support engineer constructed a towering wall of vintage floppy disks to hide his desk from his manager. ".repeat(6)}</p>`;
+    const cleanedHtml = cleanArticleHtml(
+      leadingTagHtml,
+      "Tech support chap built The Great Wall of Floppy Disks"
+    );
+    expect(cleanedHtml).not.toContain("theregister.com/tag/");
+    expect(cleanedHtml).toContain("towering wall of vintage floppy disks");
+  });
+
+  it("unwraps Outlook SafeLinks and repairs multiline Markdown links", () => {
+    const safeUrl =
+      'https://nam11.safelinks.protection.outlook.com/?url=https%3A%2F%2Fchazen.wisc.edu%2Fcollection%2F123&data=05%7C02%7C&sdata=abc%3D&reserved=0';
+    const rawMd = `<blockquote>From 6.3 Astra... responding to pics of [the elevator grille](${safeUrl} "Original URL: https://chazen.wisc.edu/collection/123\n\nClick or tap if you trust this link."):</blockquote>`;
+    const cleanedMd = cleanArticleMarkdown(rawMd);
+    expect(cleanedMd).toContain("[the elevator grille](https://chazen.wisc.edu/collection/123)");
+    expect(cleanedMd).not.toContain("safelinks.protection.outlook.com");
+    expect(cleanedMd).not.toContain("Click or tap if you trust this link");
+
+    const rawHtml = `<blockquote><p>From 6.3 Astra... responding to pics of [the elevator grille](${safeUrl.replace(/&/g, "&amp;")} "Original URL: https://chazen.wisc.edu/collection/123<br>Click or tap if you trust this link."):</p><p><a href="${safeUrl.replace(/&/g, "&amp;")}" title="Original URL: https://chazen.wisc.edu/collection/123. Click or tap if you trust this link.">Direct link</a></p></blockquote>`;
+    const cleanedHtml = cleanArticleHtml(rawHtml);
+    expect(cleanedHtml).toContain(
+      '<a href="https://chazen.wisc.edu/collection/123" target="_blank" rel="noopener noreferrer">the elevator grille</a>'
+    );
+    expect(cleanedHtml).toContain(
+      '<a href="https://chazen.wisc.edu/collection/123" target="_blank" rel="noopener noreferrer">Direct link</a>'
+    );
+    expect(cleanedHtml).not.toContain("safelinks.protection.outlook.com");
+    expect(cleanedHtml).not.toContain("Click or tap if you trust this link");
+  });
+
+  it("expands collapsed single-line Markdown pipe tables in Markdown and HTML", () => {
+    const collapsed =
+      "| Construction category | Approximate original cost | | --- | ---: | | Structural iron | $134,050 | | Ornamental iron | $70,000 | | Entire building | $1,131,555 |";
+
+    const cleanedMd = cleanArticleMarkdown(collapsed);
+    expect(cleanedMd).toContain("| Construction category | Approximate original cost |");
+    expect(cleanedMd).toContain("\n| --- | ---: |\n");
+    expect(cleanedMd).toContain("\n| Structural iron | $134,050 |\n");
+
+    const cleanedHtml = cleanArticleHtml(`<p>${collapsed}</p>`);
+    expect(cleanedHtml).toContain("<table>");
+    expect(cleanedHtml).toContain("<th>Construction category</th>");
+    expect(cleanedHtml).toContain("<td>$1,131,555</td>");
+    expect(cleanedHtml).not.toContain("| --- |");
+  });
+
+  it("strips Unit 42 metadata, Tags lists, Share links, and UI icon SVGs while keeping diagrams", () => {
+    const rawHtml = `<p><a href="https://unit42.paloaltonetworks.com/category/malware/">Malware</a></p>
+<p>Related Products</p>
+<p>By:</p>
+<p><a href="https://unit42.paloaltonetworks.com/author/lotan-sery/">Lotan Sery</a></p>
+<p>Published: December 15, 2026</p>
+<p>Tags:</p>
+<ul><li><a href="https://unit42.paloaltonetworks.com/tag/c2/">C2</a></li><li><a href="https://unit42.paloaltonetworks.com/tag/dll/">DLL</a></li></ul>
+<p><img src="https://unit42.paloaltonetworks.com/wp-content/themes/u42/assets/icons/download.svg" alt="Download"></p>
+<p><img src="https://unit42.paloaltonetworks.com/wp-content/themes/u42/assets/icons/print.svg" alt="Print"></p>
+<p><a href="#share">Share</a></p>
+<p><img src="https://unit42.paloaltonetworks.com/wp-content/uploads/2026/12/attack-flow.svg" alt="Attack flow architecture diagram"></p>
+<h2>Executive Summary</h2>
+<p>Sixteen malicious Open VSX extensions abused Ethereum smart contracts as C2.</p>`;
+
+    const cleaned = cleanArticleHtml(
+      rawHtml,
+      "Blockchain-Powered Malware: How 16 Open VSX Extensions Turned Ethereum into C2"
+    );
+    expect(cleaned).not.toContain("Related Products");
+    expect(cleaned).not.toContain("Lotan Sery");
+    expect(cleaned).not.toContain("Published: December 15, 2026");
+    expect(cleaned).not.toContain("Tags:");
+    expect(cleaned).not.toContain("download.svg");
+    expect(cleaned).not.toContain("print.svg");
+    expect(cleaned).not.toContain(">Share<");
+    expect(cleaned).toContain("attack-flow.svg");
+    expect(cleaned).toContain("Executive Summary");
+    expect(cleaned).toContain("Sixteen malicious Open VSX extensions");
+  });
+
+  it("strips Check Point Research CATEGORIES sidebar block", () => {
+    const rawHtml = `<h3>CATEGORIES</h3>
+<ul>
+  <li><a href="https://research.checkpoint.com/category/ai-research/">AI Research 25</a></li>
+  <li><a href="https://research.checkpoint.com/category/android-malware/">Android Malware 23</a></li>
+  <li><a href="https://research.checkpoint.com/category/artificial-intelligence/">Artificial Intelligence 6</a></li>
+  <li><a href="https://research.checkpoint.com/category/chatgpt/">ChatGPT 3</a></li>
+</ul>
+<h2>One Exploit, Many Actors</h2>
+<p>Within 34 hours of disclosure, multiple threat actors exploited CVE-2026-142748 against IIS servers.</p>`;
+
+    const cleanedHtml = cleanArticleHtml(rawHtml);
+    expect(cleanedHtml).not.toContain("CATEGORIES");
+    expect(cleanedHtml).not.toContain("AI Research 25");
+    expect(cleanedHtml).toContain("multiple threat actors exploited CVE-2026-142748");
+
+    const rawMd = `CATEGORIES
+
+* [AI Research 25](https://research.checkpoint.com/category/ai-research/)
+
+* [Android Malware 23](https://research.checkpoint.com/category/android-malware/)
+
+* [Artificial Intelligence 6](https://research.checkpoint.com/category/artificial-intelligence/)
+
+* [ChatGPT 3](https://research.checkpoint.com/category/chatgpt/)
+
+Within 34 hours of disclosure, multiple threat actors exploited CVE-2026-142748 against IIS servers.`;
+
+    const cleanedMd = cleanArticleMarkdown(rawMd);
+    expect(cleanedMd).not.toContain("CATEGORIES");
+    expect(cleanedMd).not.toContain("AI Research 25");
+    expect(cleanedMd).toContain("multiple threat actors exploited CVE-2026-142748");
+  });
 });

@@ -78,6 +78,127 @@ pub fn is_stub_or_blocked(title: &str, markdown: &str) -> bool {
     markdown.trim().chars().count() < 40
 }
 
+fn is_footer_or_sidebar_only(text: &str) -> bool {
+    if text.chars().count() >= 1200 {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    let is_footer_stub = lower.contains("privacy notice")
+        && (lower.contains("terms & conditions")
+            || lower.contains("tripadvisor")
+            || lower.contains("faq"));
+    let is_checkpoint_sidebar = lower.contains("check point research publications");
+    is_footer_stub || is_checkpoint_sidebar
+}
+
+fn escape_html_attr(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn extract_xkcd_comic_from_doc(doc: &Html, page_url: Option<&str>) -> Option<ExtractedArticle> {
+    let raw_url = page_url?;
+    let parsed = url::Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host != "xkcd.com" && host != "www.xkcd.com" {
+        return None;
+    }
+
+    let comic_sel = Selector::parse("#comic img").ok()?;
+    let img = doc.select(&comic_sel).next()?;
+    let raw_src = img.value().attr("src")?.trim();
+    if raw_src.is_empty() {
+        return None;
+    }
+
+    let resolved_src = if raw_src.starts_with("//") {
+        let candidate = format!("https:{raw_src}");
+        if validate_safe_url(&candidate).is_err() {
+            return None;
+        }
+        candidate
+    } else {
+        resolve_and_validate_url(raw_src, page_url)?
+    };
+
+    let alt = img
+        .value()
+        .attr("alt")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("xkcd comic")
+        .to_string();
+
+    let ctitle_sel = Selector::parse("#ctitle").ok();
+    let ctitle = ctitle_sel
+        .as_ref()
+        .and_then(|sel| doc.select(sel).next())
+        .map(|el| decode_html_entities(el.text().collect::<String>().trim()))
+        .filter(|s| !s.is_empty());
+    let tag_title = doc
+        .select(&SEL_TITLE)
+        .next()
+        .map(|el| decode_html_entities(el.text().collect::<String>().trim()))
+        .filter(|s| !s.is_empty());
+    let title = ctitle
+        .or_else(|| {
+            if alt != "xkcd comic" {
+                Some(alt.clone())
+            } else {
+                None
+            }
+        })
+        .or(tag_title)
+        .unwrap_or_else(|| "xkcd".to_string());
+
+    let hover_text = img
+        .value()
+        .attr("title")
+        .map(|s| decode_html_entities(s.trim()))
+        .unwrap_or_default();
+
+    let content_html = if hover_text.is_empty() {
+        format!(
+            r#"<figure class="my-4"><img src="{}" alt="{}" referrerpolicy="no-referrer" /></figure>"#,
+            escape_html_attr(&resolved_src),
+            escape_html_attr(&alt)
+        )
+    } else {
+        format!(
+            r#"<figure class="my-4"><img src="{}" alt="{}" referrerpolicy="no-referrer" /><figcaption class="mt-3 text-sm italic text-slate-600 dark:text-slate-400">{}</figcaption></figure>"#,
+            escape_html_attr(&resolved_src),
+            escape_html_attr(&alt),
+            escape_html_text(&hover_text)
+        )
+    };
+
+    let content_markdown = if hover_text.is_empty() {
+        format!("![{alt}]({resolved_src})")
+    } else {
+        format!("![{alt}]({resolved_src})\n\n> {hover_text}")
+    };
+
+    let excerpt = if hover_text.is_empty() {
+        Some(alt)
+    } else {
+        Some(hover_text)
+    };
+
+    Some(ExtractedArticle {
+        title,
+        byline: None,
+        excerpt,
+        content_html,
+        content_markdown,
+        site_name: Some("xkcd".to_string()),
+        published_time: None,
+        canonical_url: Some(clean_url(raw_url)),
+        video_id: None,
+    })
+}
+
 /// Implements Synapse BACKLOG Item #1:
 /// Resolves canonical URL from `<link rel="canonical">`, falling back to
 /// `meta[property="og:url"]` and `meta[name="twitter:url"]`, validating every candidate
@@ -213,6 +334,17 @@ fn is_boilerplate_token(token: &str) -> bool {
             | "lightbox"
             | "pswp"
             | "modal"
+            | "elementor-location-footer"
+            | "widget_categories"
+            | "categories-widget"
+            | "related-products"
+            | "article-actions"
+            | "share-dropdown"
+            | "print-button"
+            | "download-pdf"
+            | "colophon"
+            | "footer-widgets"
+            | "page-footer"
     )
 }
 
@@ -261,6 +393,13 @@ fn should_skip_element(el: &scraper::node::Element) -> bool {
     if matches!(tag, "article" | "main") {
         return false;
     }
+    if el
+        .attr("data-elementor-type")
+        .map(|v| v.eq_ignore_ascii_case("footer"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
     for attr_name in ["class", "id"] {
         if let Some(val) = el.attr(attr_name) {
             for tok in val.split_whitespace() {
@@ -269,6 +408,9 @@ fn should_skip_element(el: &scraper::node::Element) -> bool {
                     || lower.contains("lightbox")
                     || lower.contains("subscribe-widget")
                     || lower.contains("post-ufi")
+                    || lower.contains("comment-section")
+                    || lower.contains("related-products")
+                    || lower.contains("share-button")
                 {
                     return true;
                 }
@@ -687,6 +829,10 @@ pub fn extract_from_html(raw_html: &str, page_url: Option<&str>) -> Option<Extra
     }
     let doc = Html::parse_document(raw_html);
 
+    if let Some(comic) = extract_xkcd_comic_from_doc(&doc, page_url) {
+        return Some(comic);
+    }
+
     let og_title = doc
         .select(&SEL_OG_TITLE)
         .next()
@@ -765,6 +911,7 @@ pub fn extract_from_html(raw_html: &str, page_url: Option<&str>) -> Option<Extra
     if is_challenge_or_captcha(&title, &content_markdown)
         || is_comments_only_content(&content_html)
         || is_comments_only_content(&content_markdown)
+        || is_footer_or_sidebar_only(&content_markdown)
     {
         return None;
     }
@@ -858,6 +1005,9 @@ pub async fn fetch_and_extract_article(url: &str) -> Option<ExtractedArticle> {
         if (200..300).contains(&resp.status) {
             let html = String::from_utf8_lossy(&resp.body);
             if let Some(ext) = extract_from_html(&html, Some(&resp.final_url)) {
+                if ext.site_name.as_deref() == Some("xkcd") {
+                    return Some(ext);
+                }
                 let lower = ext.content_markdown.to_ascii_lowercase();
                 let looks_truncated = ext.content_markdown.chars().count() < 250
                     || lower.contains("continue reading")
@@ -1027,5 +1177,62 @@ mod tests {
         assert!(html.contains(r#"href="https://example.com/post""#));
         assert!(html.contains(">titled link</a>"));
         assert!(!html.contains("Tooltip title"));
+    }
+
+    #[test]
+    fn extracts_xkcd_comic_image_and_hover_caption() {
+        let html = r#"<!DOCTYPE html><html><head><title>xkcd: Internet Friends</title></head><body>
+          <div id="ctitle">Internet Friends</div>
+          <div id="comic">
+            <img src="//imgs.xkcd.com/comics/internet_friends.png" title="We met on a forum about ice sheets." alt="Internet Friends" />
+          </div>
+          <div id="bottom">RSS Feed - Atom Feed - Comics I enjoy: Three Word Phrase, SMBC</div>
+        </body></html>"#;
+
+        let art = extract_from_html(html, Some("https://xkcd.com/3000/")).expect("xkcd comic");
+        assert_eq!(art.title, "Internet Friends");
+        assert_eq!(art.site_name.as_deref(), Some("xkcd"));
+        assert!(art.content_html.contains("https://imgs.xkcd.com/comics/internet_friends.png"));
+        assert!(art.content_html.contains("<figcaption"));
+        assert!(art.content_html.contains("We met on a forum about ice sheets."));
+        assert!(!art.content_html.contains("Comics I enjoy"));
+        assert!(art
+            .content_markdown
+            .contains("![Internet Friends](https://imgs.xkcd.com/comics/internet_friends.png)"));
+        assert!(art
+            .content_markdown
+            .contains("> We met on a forum about ice sheets."));
+    }
+
+    #[test]
+    fn excludes_elementor_footer_and_category_sidebar() {
+        let html = r#"<html><head><title>Real Article</title></head><body>
+          <article>
+            <p>Substantive body paragraph explaining the photography workflow and camera settings in detail.</p>
+          </article>
+          <div class="elementor-location-footer">
+            <p>contact@edinburghphotographyworkshop.com Privacy Notice Terms &amp; Conditions Tripadvisor FAQ</p>
+          </div>
+          <div class="widget_categories">
+            <h3>CATEGORIES</h3>
+            <p>Check Point Research Publications 489</p>
+          </div>
+          <div class="related-products">
+            <p>Related Products widget noise</p>
+          </div>
+        </body></html>"#;
+
+        let art = extract_from_html(html, Some("https://example.com/article")).expect("article");
+        assert!(art.content_html.contains("Substantive body paragraph"));
+        assert!(!art.content_html.contains("Tripadvisor"));
+        assert!(!art.content_html.contains("Check Point Research Publications"));
+        assert!(!art.content_html.contains("Related Products widget noise"));
+
+        let footer_only = r#"<html><head><title>Has NYT banned Photoshop?</title></head><body>
+          <article>
+            <p>contact@edinburghphotographyworkshop.com Tel: 07977 035847 Privacy Notice Terms &amp; Conditions Tripadvisor FAQ</p>
+          </article>
+        </body></html>"#;
+        assert!(extract_from_html(footer_only, Some("https://example.com/footer")).is_none());
     }
 }

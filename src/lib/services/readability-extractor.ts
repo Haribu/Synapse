@@ -216,6 +216,26 @@ export function isStubOrBlocked(
     return true;
   }
 
+  // Reject footer-only extractions (e.g. Coffee Break Photography / Elementor footer)
+  if (
+    textLength < 1200 &&
+    c.includes("privacy notice") &&
+    (c.includes("terms & conditions") || c.includes("tripadvisor") || c.includes("faq"))
+  ) {
+    return true;
+  }
+
+  // Reject comments-only extractions (e.g. Marginal Revolution comments / Check Point categories)
+  if (
+    /^\s*(?:print\s+)?comments\b/i.test(c) &&
+    (c.includes("respond") || c.includes("leave a reply"))
+  ) {
+    return true;
+  }
+  if (c.includes("check point research publications") && textLength < 1200) {
+    return true;
+  }
+
   // If title is generic while URL points to a specific article slug, origin returned a client-side shell/landing page
   const isGenericTitle =
     !title ||
@@ -736,7 +756,7 @@ async function fetchViaWordPressApi(targetUrl: string): Promise<ExtractedArticle
 
     const post = posts[0];
     const renderedHtml = post?.content?.rendered;
-    if (typeof renderedHtml !== "string" || renderedHtml.trim().length < 600) return null;
+    if (typeof renderedHtml !== "string" || renderedHtml.trim().length < 150) return null;
 
     const rawTitle = post?.title?.rendered
       ? new JSDOM(
@@ -748,9 +768,11 @@ async function fetchViaWordPressApi(targetUrl: string): Promise<ExtractedArticle
     const contentHtml = cleanArticleHtml(renderedHtml, rawTitle);
 
     if (
-      contentMarkdown.length < 300 ||
+      contentMarkdown.length < 100 ||
       isChallengeOrCaptcha(rawTitle, contentMarkdown) ||
-      isStubOrBlocked(rawTitle, contentMarkdown, contentMarkdown.length, targetUrl)
+      /please enable javascript|javascript is required|turnstile|cloudflare ray id|cf-browser-verification|access denied \|/i.test(
+        contentMarkdown
+      )
     ) {
       return null;
     }
@@ -920,68 +942,145 @@ async function runFallbackCascade(
   return null;
 }
 
-export async function extractReadableContent(targetUrl: string): Promise<ExtractedArticle | null> {
-  // Validate URL and guard against SSRF
-  validateSafeUrl(targetUrl);
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
-  // Normalization for known multi-page publishers (e.g. Ars Technica single-page view)
-  const fetchUrl =
-    targetUrl.includes("arstechnica.com") && !targetUrl.includes("view=all")
-      ? `${targetUrl}${targetUrl.includes("?") ? "&" : "?"}view=all`
-      : targetUrl;
-
-  const response = await fetchWithBrowserProfile(fetchUrl, 15000);
-
-  // If direct origin fetch failed or returned HTTP 403/429/503 across both browser profiles, run fallback cascade
-  if (!response || !response.ok) {
-    const cascaded = await runFallbackCascade(targetUrl, fetchUrl, null, null);
-    if (cascaded) return cascaded;
-    if (response && !response.ok) {
-      throw new Error(`Failed to fetch article: HTTP ${response.status} ${response.statusText}`);
-    }
+/**
+ * Dedicated extractor for xkcd comics: captures the `#comic img` image and its hover
+ * title-text (`figcaption`) instead of letting Readability pick header/footer links.
+ */
+export function extractXkcdComicFromDom(
+  doc: Document,
+  targetUrl: string
+): ExtractedArticle | null {
+  let hostname = "";
+  try {
+    hostname = new URL(targetUrl).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (hostname !== "xkcd.com" && hostname !== "www.xkcd.com") {
     return null;
   }
 
-  const rawHtml = await response.text();
-  const html = rawHtml.replace(/<style[^>]*>[\s\S]*?<\/style>/gis, "");
-  const dom = new JSDOM(html, { url: targetUrl });
-  const doc = dom.window.document;
+  const img = doc.querySelector("#comic img");
+  if (!img) return null;
 
-  // Step 1: Pre-DOM-strip extraction of structured payloads, AMP link, and pagination link (before <script>, <nav>, and <head> tags are modified)
-  const preExtractedStructured = extractJsonLdArticle(doc) || extractNextDataArticle(doc);
-  const discoveredAmpUrl = discoverAmpUrl(doc, targetUrl);
-  const discoveredNextHref = doc
-    .querySelector("link[rel='next'], a[rel='next']")
-    ?.getAttribute("href");
-
-  // Step 2: Declarative overlay & modal suppression
-  const overlaySelectors = [
-    "[class*='modal' i]",
-    "[id*='modal' i]",
-    "[class*='consent' i]",
-    "[id*='consent' i]",
-    "[class*='cookie' i]",
-    "[id*='cookie' i]",
-    "[class*='paywall' i]",
-    "[id*='paywall' i]",
-    "[class*='overlay' i]",
-    "[id*='overlay' i]",
-    "[class*='backdrop' i]",
-    "[id*='backdrop' i]",
-    "[class*='popup' i]",
-    "[id*='popup' i]",
-    "[aria-modal='true']",
-  ];
-  for (const selector of overlaySelectors) {
+  let src = (img.getAttribute("src") || "").trim();
+  if (!src) return null;
+  if (src.startsWith("//")) {
+    src = `https:${src}`;
+  } else if (!/^https?:\/\//i.test(src)) {
     try {
-      doc.querySelectorAll(selector).forEach((el) => {
+      src = new URL(src, targetUrl).toString();
+    } catch {
+      return null;
+    }
+  }
+
+  try {
+    validateSafeUrl(src);
+  } catch {
+    return null;
+  }
+
+  const alt = (img.getAttribute("alt") || "").trim() || "xkcd comic";
+  const title =
+    doc.querySelector("#ctitle")?.textContent?.trim() || alt || doc.title || "xkcd";
+  const hoverText = (img.getAttribute("title") || "").trim();
+
+  const escapedAlt = escapeHtml(alt);
+  const escapedHover = escapeHtml(hoverText);
+  const contentHtml = `<figure class="my-4"><img src="${escapeHtml(src)}" alt="${escapedAlt}" referrerpolicy="no-referrer" />${hoverText ? `<figcaption class="mt-3 text-sm italic text-slate-600 dark:text-slate-400">${escapedHover}</figcaption>` : ""}</figure>`;
+  const contentMarkdown = `![${alt}](${src})${hoverText ? `\n\n> ${hoverText}` : ""}`;
+
+  return {
+    title,
+    excerpt: hoverText || alt,
+    contentHtml,
+    contentMarkdown,
+    siteName: "xkcd",
+  };
+}
+
+/**
+ * Strips structural boilerplate (comments, sidebars, footers, share/action chrome)
+ * unconditionally, and applies fuzzy boilerplate selectors with a length guard.
+ */
+export function stripBoilerplateFromDocument(doc: Document): void {
+  const unconditionalBoilerplateSelectors = [
+    // Comments
+    "#comments",
+    ".comments",
+    ".comments-area",
+    ".comments-section",
+    ".comment-list",
+    "#commentlist",
+    ".entry-comments",
+    ".post-comments",
+    "#respond",
+    ".comment-respond",
+    "#disqus_thread",
+    ".disqus-wrapper",
+    "[class*='comment-section' i]",
+    "[id*='comment-section' i]",
+    // Sidebars & category widgets
+    "aside",
+    "#sidebar",
+    ".sidebar",
+    ".post-sidebar",
+    ".article-sidebar",
+    ".widget-area",
+    ".widget_categories",
+    ".categories-widget",
+    "[role='complementary']",
+    // Footers
+    "footer",
+    "#footer",
+    "#colophon",
+    ".site-footer",
+    ".page-footer",
+    ".footer-widgets",
+    ".footer-widget-area",
+    ".elementor-location-footer",
+    "[data-elementor-type='footer']",
+    "[role='contentinfo']",
+    // Unit 42 / article share & metadata chrome
+    "[class*='share-button' i]",
+    "[class*='share-dropdown' i]",
+    "[class*='social-links' i]",
+    "[class*='print-button' i]",
+    "[class*='download-pdf' i]",
+    ".related-products",
+    "[class*='related-products' i]",
+    "[class*='article-actions' i]",
+  ];
+
+  // Pre-strip scripts, noscripts, and non-youtube iframes
+  try {
+    const scripts = doc.querySelectorAll("script, noscript, style, iframe:not([src*='youtube'])");
+    scripts.forEach((el) => el.remove());
+  } catch {}
+
+  for (const selector of unconditionalBoilerplateSelectors) {
+    try {
+      const elements = doc.querySelectorAll(selector);
+      elements.forEach((el) => {
+        const tag = el.tagName.toLowerCase();
         if (
-          el.tagName.toLowerCase() !== "main" &&
-          el.tagName.toLowerCase() !== "article" &&
-          !el.querySelector("article")
+          tag === "main" ||
+          tag === "article" ||
+          el.querySelector("article") ||
+          el.querySelector("main")
         ) {
-          el.remove();
+          return;
         }
+        el.remove();
       });
     } catch {}
   }
@@ -1156,12 +1255,6 @@ export async function extractReadableContent(targetUrl: string): Promise<Extract
     "style",
   ];
 
-  // Pre-strip scripts, noscripts, and non-youtube iframes
-  try {
-    const scripts = doc.querySelectorAll("script, noscript, style, iframe:not([src*='youtube'])");
-    scripts.forEach((el) => el.remove());
-  } catch {}
-
   for (const selector of boilerplateSelectors) {
     try {
       const elements = doc.querySelectorAll(selector);
@@ -1183,6 +1276,79 @@ export async function extractReadableContent(targetUrl: string): Promise<Extract
       });
     } catch {}
   }
+}
+
+export async function extractReadableContent(targetUrl: string): Promise<ExtractedArticle | null> {
+  // Validate URL and guard against SSRF
+  validateSafeUrl(targetUrl);
+
+  // Normalization for known multi-page publishers (e.g. Ars Technica single-page view)
+  const fetchUrl =
+    targetUrl.includes("arstechnica.com") && !targetUrl.includes("view=all")
+      ? `${targetUrl}${targetUrl.includes("?") ? "&" : "?"}view=all`
+      : targetUrl;
+
+  const response = await fetchWithBrowserProfile(fetchUrl, 15000);
+
+  // If direct origin fetch failed or returned HTTP 403/429/503 across both browser profiles, run fallback cascade
+  if (!response || !response.ok) {
+    const cascaded = await runFallbackCascade(targetUrl, fetchUrl, null, null);
+    if (cascaded) return cascaded;
+    if (response && !response.ok) {
+      throw new Error(`Failed to fetch article: HTTP ${response.status} ${response.statusText}`);
+    }
+    return null;
+  }
+
+  const rawHtml = await response.text();
+  const html = rawHtml.replace(/<style[^>]*>[\s\S]*?<\/style>/gis, "");
+  const dom = new JSDOM(html, { url: targetUrl });
+  const doc = dom.window.document;
+
+  // Dedicated xkcd comic extraction (before boilerplate stripping and Readability)
+  const xkcdComic = extractXkcdComicFromDom(doc, targetUrl);
+  if (xkcdComic) return xkcdComic;
+
+  // Step 1: Pre-DOM-strip extraction of structured payloads, AMP link, and pagination link (before <script>, <nav>, and <head> tags are modified)
+  const preExtractedStructured = extractJsonLdArticle(doc) || extractNextDataArticle(doc);
+  const discoveredAmpUrl = discoverAmpUrl(doc, targetUrl);
+  const discoveredNextHref = doc
+    .querySelector("link[rel='next'], a[rel='next']")
+    ?.getAttribute("href");
+
+  // Step 2: Declarative overlay & modal suppression
+  const overlaySelectors = [
+    "[class*='modal' i]",
+    "[id*='modal' i]",
+    "[class*='consent' i]",
+    "[id*='consent' i]",
+    "[class*='cookie' i]",
+    "[id*='cookie' i]",
+    "[class*='paywall' i]",
+    "[id*='paywall' i]",
+    "[class*='overlay' i]",
+    "[id*='overlay' i]",
+    "[class*='backdrop' i]",
+    "[id*='backdrop' i]",
+    "[class*='popup' i]",
+    "[id*='popup' i]",
+    "[aria-modal='true']",
+  ];
+  for (const selector of overlaySelectors) {
+    try {
+      doc.querySelectorAll(selector).forEach((el) => {
+        if (
+          el.tagName.toLowerCase() !== "main" &&
+          el.tagName.toLowerCase() !== "article" &&
+          !el.querySelector("article")
+        ) {
+          el.remove();
+        }
+      });
+    } catch {}
+  }
+
+  stripBoilerplateFromDocument(doc);
 
   // Check if article or document embeds a YouTube video
   const rawBodyHtml = doc.body?.innerHTML || "";

@@ -2,6 +2,145 @@ import { decodeHtmlEntities } from "./decode";
 import DOMPurify from "isomorphic-dompurify";
 
 /**
+ * Pure (browser-safe) check that a URL uses http(s) and does not point at localhost
+ * or obvious private/loopback IP ranges. Used when unwrapping redirect links inside
+ * client-imported clean-article helpers without pulling in node:dns.
+ */
+function isSafeExternalHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      !hostname ||
+      hostname === "localhost" ||
+      hostname.endsWith(".localhost") ||
+      hostname.endsWith(".local") ||
+      hostname.endsWith(".internal") ||
+      hostname === "::1" ||
+      hostname === "::" ||
+      hostname.startsWith("fe80:") ||
+      hostname.startsWith("fc00:") ||
+      hostname.startsWith("fd") ||
+      hostname.startsWith("::ffff:") ||
+      hostname === "0.0.0.0" ||
+      hostname.startsWith("0.") ||
+      hostname.startsWith("127.") ||
+      hostname.startsWith("10.") ||
+      hostname.startsWith("192.168.") ||
+      hostname.startsWith("169.254.") ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostname) ||
+      /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(hostname) ||
+      /^\d+$/.test(hostname) ||
+      /^0x[0-9a-f]+$/i.test(hostname)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Unwraps Microsoft Outlook SafeLinks URLs (`*.safelinks.protection.outlook.com/?url=...`)
+ * back to their original destination when safe.
+ */
+export function unwrapSafeLinksUrl(rawUrl: string): string | null {
+  try {
+    const normalized = rawUrl.replace(/&amp;/gi, "&").trim();
+    const parsed = new URL(normalized);
+    if (!parsed.hostname.toLowerCase().endsWith("safelinks.protection.outlook.com")) {
+      return null;
+    }
+    const target = parsed.searchParams.get("url");
+    if (!target) return null;
+    const decoded = decodeURIComponent(target);
+    return isSafeExternalHttpUrl(decoded) ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Expands collapsed single-line GFM pipe tables (`| H1 | H2 | | --- | ---: | | C1 | C2 |`)
+ * back into proper multi-line Markdown tables.
+ */
+export function expandCollapsedMarkdownTables(text: string): string {
+  if (!text || !text.includes("|")) return text;
+  const lines = text.split("\n");
+  const out: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (
+      trimmed.startsWith("|") &&
+      trimmed.endsWith("|") &&
+      /\|\s+\|\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)*\s*\|/.test(trimmed)
+    ) {
+      const rows = trimmed
+        .split(/\|\s+\|/)
+        .map((r) => `| ${r.replace(/^\|\s*/, "").replace(/\s*\|$/, "").trim()} |`);
+      if (rows.length >= 2 && /^\|\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)*\s*\|$/.test(rows[1])) {
+        out.push("");
+        out.push(...rows);
+        out.push("");
+        continue;
+      }
+    }
+    out.push(line);
+  }
+
+  return out.join("\n");
+}
+
+function escapeHtmlBasic(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Converts collapsed single-line Markdown pipe tables wrapped in `<p>...</p>` into real HTML `<table>`s.
+ */
+function convertCollapsedMarkdownTablesInHtml(html: string): string {
+  if (!html || !html.includes("|")) return html;
+  return html.replace(
+    /<p[^>]*>\s*(\|[\s\S]*?\|\s+\|\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)*\s*\|[\s\S]*?\|)\s*<\/p>/gi,
+    (full, inner: string) => {
+      const plain = inner.replace(/<br\s*\/?>/gi, " ").trim();
+      const rawRows = plain.split(/\|\s+\|/);
+      if (rawRows.length < 2) return full;
+
+      const parseCells = (row: string): string[] =>
+        row
+          .replace(/^\|/, "")
+          .replace(/\|$/, "")
+          .split("|")
+          .map((c) => c.trim());
+
+      const delimCells = parseCells(rawRows[1]);
+      if (delimCells.length === 0 || !delimCells.every((c) => /^:?-{3,}:?$/.test(c))) {
+        return full;
+      }
+
+      const headerCells = parseCells(rawRows[0]);
+      const thead = `<thead><tr>${headerCells.map((c) => `<th>${c}</th>`).join("")}</tr></thead>`;
+      const bodyRows = rawRows.slice(2).map((r) => {
+        const cells = parseCells(r);
+        return `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+      });
+      return `<table>${thead}<tbody>${bodyRows.join("")}</tbody></table>`;
+    }
+  );
+}
+
+const UI_CHROME_ICON_PATTERN =
+  /(?:download|print|share|email|mail|reddit|mastodon|twitter|linkedin|facebook|copy[-_]?link|link[-_]?icon|user[-_]?icon|author[-_]?icon|calendar|chevron|arrow[-_]?down|social[-_]|icon[-_](?:user|calendar|print|download|share|link|mail|email|reddit|mastodon))/i;
+
+/**
  * Detects blocks of CSV data (3+ consecutive lines with equal column counts >= 3, or TSV >= 2)
  * and transforms them into clean GitHub-Flavored Markdown tables.
  * Safely prevents converting normal prose sentences, bullet lists, headings, or Markdown links that contain commas.
@@ -151,7 +290,22 @@ export function repairCorruptedMarkdownTables(markdown: string): string {
 export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?: string): string {
   if (!rawMarkdown || typeof rawMarkdown !== "string") return "";
 
-  let md = convertCsvToMarkdownTable(repairCorruptedMarkdownTables(rawMarkdown));
+  let md = expandCollapsedMarkdownTables(
+    convertCsvToMarkdownTable(repairCorruptedMarkdownTables(rawMarkdown))
+  );
+
+  // 0. Unwrap Outlook SafeLinks (including multiline Outlook quoted titles)
+  md = md.replace(
+    /\[([^\]]+)\]\(\s*(https?:\/\/[^\s)]*safelinks\.protection\.outlook\.com\/[^\s)]+)(?:\s+"[\s\S]*?")?\s*\)/gi,
+    (full, label: string, safeLinkUrl: string) => {
+      const decoded = unwrapSafeLinksUrl(safeLinkUrl);
+      return decoded ? `[${label}](${decoded})` : full;
+    }
+  );
+  md = md.replace(
+    /https?:\/\/[^\s<>"')]*safelinks\.protection\.outlook\.com\/[^\s<>"')]+/gi,
+    (full) => unwrapSafeLinksUrl(full) || full
+  );
 
   // 1. Strip Jina Reader header metadata lines
   md = md
@@ -873,9 +1027,49 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
   );
 
   // 15p. Strip The Register tail tags, forum links, Google promos, and trailing story carousels
+  // Guard: only truncate to EOF when the tag block appears in the latter half of the article;
+  // otherwise strip just the tag line(s) so leading tags never wipe the article body.
+  {
+    const regTagRe =
+      /(?:^|\n)(?:\*\s+)?\[[a-z0-9\s-]+\]\(https?:\/\/[^\)]*theregister\.com\/tag\/[^\)]*\)/gi;
+    const regTagMatch = regTagRe.exec(md);
+    if (regTagMatch) {
+      if (regTagMatch.index > 300 && regTagMatch.index > md.length * 0.4) {
+        md = md.slice(0, regTagMatch.index).trim();
+      } else {
+        md = md.replace(
+          /(?:^|\n)(?:\s*(?:\*\s+)?\[[a-z0-9\s-]+\]\(https?:\/\/[^\)]*theregister\.com\/tag\/[^\)]*\))+(?:\s*\[?\d+\]?\(https?:\/\/forums\.theregister\.com\/[^\)]*\))?[ \t]*(?=\n|$)/gi,
+          "\n"
+        );
+      }
+    }
+  }
+
+  // 15p-2. Strip Unit 42 header metadata, Tags: lists, standalone Share links, and UI icon SVGs
+  md = md.replace(/(?:^|\n)\[Malware\]\([^\)]+\)\s*\n+Related Products\s*(?=\n|$)/gi, "\n");
+  md = md.replace(/(?:^|\n)Related Products\s*(?=\n|$)/gi, "\n");
+  md = md.replace(/(?:^|\n)By:\s*\n+\[[^\]]+\]\([^\)]+\)\s*(?=\n|$)/gi, "\n");
+  md = md.replace(/(?:^|\n)Published:\s*[A-Za-z]+\s+\d{1,2},\s+\d{4}\s*(?=\n|$)/gi, "\n");
   md = md.replace(
-    /(?:^|\n)(?:\*\s+)?\[[a-z0-9\s-]+\]\(https?:\/\/[^\)]*theregister\.com\/tag\/[^\)]*\)[\s\S]*$/gi,
-    ""
+    /(?:^|\n)Tags:\s*\n+(?:(?:\*\s+)?\[[^\]]{1,40}\]\([^\)]+\)\s*\n+)+/gi,
+    "\n"
+  );
+  md = md.replace(/(?:^|\n)[ \t]*(?:\[Share\]\([^\)]*\)|Share)[ \t]*(?=\n|$)/gi, "\n");
+  md = md.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/gi, (full, alt: string, src: string) => {
+    const isSvgOrIcon =
+      /\.svg(?:[?#]|$)/i.test(src) ||
+      /\/icons?\//i.test(src) ||
+      /^data:image\/svg\+xml/i.test(src);
+    if (isSvgOrIcon && (UI_CHROME_ICON_PATTERN.test(src) || UI_CHROME_ICON_PATTERN.test(alt))) {
+      return "";
+    }
+    return full;
+  });
+
+  // 15p-3. Strip Check Point Research CATEGORIES sidebar block
+  md = md.replace(
+    /(?:^|\n)(?:#{1,6}\s*)?CATEGORIES\s*\n+(?:(?:\*\s+)?\[[^\]]+\s+\d+\]\([^\)]+\)\s*\n+){3,}/gi,
+    "\n"
   );
 
   // 15q. Strip podcast/platform subscribe badges (Apple Podcasts, Spotify, YouTube, RSS)
@@ -1609,8 +1803,89 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
   html = html.replace(/<h[1-6][^>]*>\s*Most Read\s*<\/h[1-6]>\s*<ol[\s\S]*?<\/ol>/gi, "");
 
   // Strip The Register tail tags, forum links, Google promos, and trailing story carousels in HTML
+  // Guard: only truncate to EOF when the tag block appears in the latter half of the article;
+  // otherwise strip just the matched tag paragraph so leading tags never wipe the article body.
+  {
+    const regHtmlTagRe =
+      /<p>\s*(?:<a[^>]*href=["'][^"']*theregister\.com\/tag\/[^"']*["'][^>]*>[^<]*<\/a>\s*)+(?:<a[^>]*href=["'][^"']*forums\.theregister\.com\/[^"']*["'][^>]*>\d+<\/a>\s*)?<\/p>/gi;
+    const regHtmlMatch = regHtmlTagRe.exec(html);
+    if (regHtmlMatch) {
+      if (regHtmlMatch.index > 300 && regHtmlMatch.index > html.length * 0.4) {
+        html = html.slice(0, regHtmlMatch.index);
+      } else {
+        html = html.replace(regHtmlTagRe, "");
+      }
+    }
+  }
+
+  // Unwrap Outlook SafeLinks in anchor href attributes and remove Outlook warning titles
+  html = html.replace(/<a\b((?:"[^"]*"|'[^']*'|[^>"'])*?)>/gi, (full, attrs: string) => {
+    const hrefMatch = attrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    if (!hrefMatch) return full;
+    const rawHref = hrefMatch[1] ?? hrefMatch[2] ?? "";
+    const decoded = unwrapSafeLinksUrl(rawHref);
+    if (!decoded) return full;
+    let updated = attrs.replace(
+      /\bhref\s*=\s*(?:"[^"]*"|'[^']*')/i,
+      `href="${escapeHtmlBasic(decoded)}"`
+    );
+    updated = updated.replace(
+      /\s+title\s*=\s*(?:"Original URL:[\s\S]*?"|'Original URL:[\s\S]*?')/i,
+      ""
+    );
+    return `<a${updated}>`;
+  });
+
+  // Convert raw unparsed Markdown SafeLinks inside HTML text/blockquotes into real <a> links
   html = html.replace(
-    /<p>\s*(?:<a[^>]*href=["'][^"']*theregister\.com\/tag\/[^"']*["'][^>]*>[^<]*<\/a>\s*)+(?:<a[^>]*href=["'][^"']*forums\.theregister\.com\/[^"']*["'][^>]*>\d+<\/a>\s*)?<\/p>[\s\S]*$/gi,
+    /\[([^\]]+)\]\(\s*(https?:\/\/[^\s)<]*safelinks\.protection\.outlook\.com\/[^\s)<]+)(?:\s+(?:"|&quot;)[\s\S]*?(?:"|&quot;))?\s*\)/gi,
+    (full, label: string, safeLinkUrl: string) => {
+      const decoded = unwrapSafeLinksUrl(safeLinkUrl);
+      if (!decoded) return full;
+      return `<a href="${escapeHtmlBasic(decoded)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    }
+  );
+
+  // Convert collapsed single-line Markdown pipe tables wrapped in <p>...</p> into real <table>s
+  html = convertCollapsedMarkdownTablesInHtml(html);
+
+  // Strip Unit 42 header metadata, Tags: lists, standalone Share links, and UI icon SVGs
+  html = html.replace(
+    /<p[^>]*>\s*<a[^>]*>\s*Malware\s*<\/a>\s*<\/p>\s*(?=<p[^>]*>\s*Related Products\s*<\/p>)/gi,
+    ""
+  );
+  html = html.replace(/<p[^>]*>\s*Related Products\s*<\/p>/gi, "");
+  html = html.replace(
+    /<p[^>]*>\s*By:\s*<\/p>\s*<p[^>]*>\s*<a[^>]*>[^<]+<\/a>\s*<\/p>/gi,
+    ""
+  );
+  html = html.replace(
+    /<p[^>]*>\s*Published:\s*[A-Za-z]+\s+\d{1,2},\s+\d{4}\s*<\/p>/gi,
+    ""
+  );
+  html = html.replace(
+    /<(?:p|h[1-6]|div)[^>]*>\s*Tags:\s*<\/(?:p|h[1-6]|div)>(?:\s*(?:<p[^>]*>\s*<a[^>]*>[^<]{1,40}<\/a>\s*<\/p>|<ul>[\s\S]*?<\/ul>))+/gi,
+    ""
+  );
+  html = html.replace(/<p[^>]*>\s*(?:<a[^>]*>\s*)?Share(?:\s*<\/a>)?\s*<\/p>/gi, "");
+  html = html.replace(/<img\b([^>]*)>/gi, (full, attrs: string) => {
+    const srcMatch = attrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    const src = srcMatch?.[1] ?? srcMatch?.[2] ?? "";
+    const altMatch = attrs.match(/\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    const alt = altMatch?.[1] ?? altMatch?.[2] ?? "";
+    const isSvgOrIcon =
+      /\.svg(?:[?#]|$)/i.test(src) ||
+      /\/icons?\//i.test(src) ||
+      /^data:image\/svg\+xml/i.test(src);
+    if (isSvgOrIcon && (UI_CHROME_ICON_PATTERN.test(src) || UI_CHROME_ICON_PATTERN.test(alt))) {
+      return "";
+    }
+    return full;
+  });
+
+  // Strip Check Point Research CATEGORIES sidebar block
+  html = html.replace(
+    /<(?:h[1-6]|p)[^>]*>\s*CATEGORIES\s*<\/(?:h[1-6]|p)>(?:\s*(?:<(?:p|li)[^>]*>\s*<a[^>]*>[^<]+\s+\d+<\/a>\s*<\/(?:p|li)>|<ul>(?:\s*<li[^>]*>\s*<a[^>]*>[^<]+\s+\d+<\/a>\s*<\/li>){3,}\s*<\/ul>))+/gi,
     ""
   );
 

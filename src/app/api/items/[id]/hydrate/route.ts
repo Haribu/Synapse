@@ -16,16 +16,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (feedItem) {
       let extracted = await extractReadableContent(feedItem.url);
 
-      // Fallback: If web extraction yielded insufficient HTML text (< 50 chars) but we already have substantive markdown,
-      // synthesize clean HTML directly from stored markdown!
+      // Fallback: If web extraction yielded insufficient HTML text (< 50 chars) and no images,
+      // but we already have substantive markdown, synthesize clean HTML directly from stored markdown!
       const plainTextLen = extracted?.contentHtml?.replace(/<[^>]*>/g, "").trim().length || 0;
+      const extractedHasImage = /<img\b/i.test(extracted?.contentHtml || "");
       if (
-        (!extracted || !extracted.contentHtml || plainTextLen < 50) &&
+        (!extracted || !extracted.contentHtml || (plainTextLen < 50 && !extractedHasImage)) &&
         feedItem.fullContentMarkdown &&
         feedItem.fullContentMarkdown.trim().length >= 100
       ) {
         const synthHtml = cleanArticleHtml(marked.parse(feedItem.fullContentMarkdown) as string, feedItem.title);
-        if (synthHtml && synthHtml.replace(/<[^>]*>/g, "").trim().length >= 50) {
+        if (
+          synthHtml &&
+          (synthHtml.replace(/<[^>]*>/g, "").trim().length >= 50 || /<img\b/i.test(synthHtml))
+        ) {
           extracted = {
             title: feedItem.title,
             contentMarkdown: feedItem.fullContentMarkdown,
@@ -35,7 +39,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       }
 
       const finalPlainLen = extracted?.contentHtml?.replace(/<[^>]*>/g, "").trim().length || 0;
-      if (!extracted || !extracted.contentHtml || finalPlainLen < 50) {
+      const finalHasImage = /<img\b/i.test(extracted?.contentHtml || "");
+      if (!extracted || !extracted.contentHtml || (finalPlainLen < 50 && !finalHasImage)) {
         let domain = "";
         try {
           domain = new URL(feedItem.url).hostname;

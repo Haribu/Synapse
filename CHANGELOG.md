@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.12] - 2026-12-26
+
+### Fixed
+- **The Register Leading `/tag/` Over-Truncation (`src/lib/utils/clean-article.ts`):** Only truncate `/tag/` blocks to EOF when they appear in the latter half of the article (`index > 300 && index > length * 0.4`); otherwise strip just the tag line/paragraph so leading tags never wipe the article body.
+- **Outlook SafeLinks & Collapsed Pipe Tables (`src/lib/utils/clean-article.ts`):** Added browser-safe `unwrapSafeLinksUrl()` (no `node:dns` import) to unwrap `*.safelinks.protection.outlook.com` URLs in both Markdown (including multiline quoted titles) and HTML, plus `expandCollapsedMarkdownTables()` and `convertCollapsedMarkdownTablesInHtml()` to restore flattened single-line GFM pipe tables into real tables.
+- **Unit 42 Metadata, Share Chrome, UI Icon SVGs & Check Point `CATEGORIES` (`src/lib/utils/clean-article.ts`):** Strip leading `Related Products`, `By:`, `Published:`, `Tags:` link lists, standalone `Share` links, UI action/social `.svg` icons (preserving editorial diagrams), and Check Point Research `CATEGORIES` count sidebars.
+- **Dedicated xkcd Comic Extractor & Image-Primary Rendering (`src/lib/services/readability-extractor.ts`, `rust-engine/src/extractor.rs`, `src/components/ReaderView.tsx`, `src/app/api/items/[id]/hydrate/route.ts`):** Added `extractXkcdComicFromDom()` / `extract_xkcd_comic_from_doc()` to extract `#comic img` plus hover text as `<figcaption>`/`>`, and allowed HTML with `<img` elements to pass hydration and empty-state checks even when text is under 50 chars.
+- **Unconditional Structural Boilerplate Stripping & Stub Detection (`src/lib/services/readability-extractor.ts`, `rust-engine/src/extractor.rs`, `src/lib/services/sync-engine.ts`):** Extracted `stripBoilerplateFromDocument()` to unconditionally remove comments, sidebars, footers, and share/action chrome even when longer than 600 chars; expanded Rust `is_boilerplate_token()` / `should_skip_element()` for Elementor footers, category widgets, related products, and share chrome; expanded `isStubOrBlocked()` / `is_footer_or_sidebar_only()` to reject footer-only, comments-only, and category-sidebar extractions; lowered `fetchViaWordPressApi()` length thresholds for legitimate short posts; and added bounded targeted re-extraction for previously poisoned items in `rehydrateAndCleanTargetedSources()`.
+
 ## [2.2.11] - 2026-12-25
 
 ### Fixed

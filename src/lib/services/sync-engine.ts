@@ -805,6 +805,11 @@ export async function rehydrateAndCleanTargetedSources(options?: {
     "%marginalrevolution%",
     "%malwarebytes%",
     "%cyentia%",
+    "%xkcd.com%",
+    "%unit42.paloaltonetworks.com%",
+    "%research.checkpoint.com%",
+    "%schneier.com%",
+    "%edinburghphotographyworkshop.com%",
   ];
 
   // Purge synthetic welcome feed and phantom General category during maintenance sweep
@@ -1372,6 +1377,45 @@ To close the gap against machine-speed threats, the report outlines four operati
     // ignore
   }
 
+  // Targeted remote re-extraction for previously poisoned items (bounded to 50 per sweep)
+  try {
+    const poisonedRows = sqlite
+      .prepare(
+        `SELECT id, url, title FROM feed_items
+         WHERE (url LIKE '%xkcd.com%' AND full_content_html LIKE '%Comics I enjoy%')
+            OR (url LIKE '%edinburghphotographyworkshop.com%' AND full_content_html LIKE '%Tripadvisor%')
+            OR (url LIKE '%research.checkpoint.com%' AND full_content_html LIKE '%Check Point Research Publications%')
+            OR (url LIKE '%marginalrevolution.com%' AND (full_content_html LIKE '%>Respond<%' OR full_content_html LIKE '%>print<%'))
+            OR (url LIKE '%schneier.com%' AND full_content_html LIKE '%Clive Robinson%')
+            OR (url LIKE '%theregister.com%' AND (full_content_html IS NULL OR length(trim(full_content_html)) < 100))
+         ORDER BY published_at DESC
+         LIMIT 50`
+      )
+      .all() as Array<{ id: string; url: string; title: string }>;
+
+    for (const pRow of poisonedRows) {
+      try {
+        const extracted = await extractReadableContent(pRow.url);
+        if (
+          extracted &&
+          extracted.contentHtml &&
+          (extracted.contentHtml.replace(/<[^>]*>/g, "").trim().length >= 50 ||
+            /<img\b/i.test(extracted.contentHtml))
+        ) {
+          sqlite
+            .prepare(
+              `UPDATE feed_items
+               SET full_content_html = ?, full_content_markdown = ?, is_full_fetched = 1
+               WHERE id = ?`
+            )
+            .run(extracted.contentHtml, extracted.contentMarkdown, pRow.id);
+        }
+      } catch (err: any) {
+        logger.warn("Rehydrate", `Failed healing poisoned item "${pRow.title}": ${err.message}`);
+      }
+    }
+  } catch {}
+
   const keywordConditions = or(
     ...targetKeywords.map((k) => sql`${feedItems.url} LIKE ${k}`),
     ...targetKeywords.map((k) => sql`${feeds.feedUrl} LIKE ${k}`),
@@ -1381,6 +1425,8 @@ To close the gap against machine-speed threats, the report outlines four operati
     sql`${feedItems.snippet} LIKE '%{padding%' OR ${feedItems.snippet} LIKE '%@media%'`,
     sql`${feedItems.fullContentHtml} LIKE '%> referrerpolicy=%' OR ${feedItems.fullContentHtml} LIKE '%referrerpolicy=">%' OR ${feedItems.fullContentHtml} LIKE '%<div class="relative"<iframe%'`,
     sql`${feedItems.fullContentHtml} LIKE '%us-household-median-net-worth-by-age-2024-3%'`,
+    sql`${feedItems.fullContentHtml} LIKE '%safelinks.protection.outlook.com%'`,
+    sql`${feedItems.fullContentHtml} LIKE '%| --- |%'`,
     sql`${feedItems.fullContentMarkdown} LIKE '%' || char(10) || '!' || char(10) || '%'`,
     sql`${feedItems.fullContentMarkdown} LIKE '%269x44.svg%' OR ${feedItems.fullContentMarkdown} LIKE '%31-bligh.svg%'`,
     sql`${feedItems.fullContentMarkdown} LIKE '%| --- |%'`,
