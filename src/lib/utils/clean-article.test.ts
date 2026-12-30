@@ -1163,4 +1163,52 @@ Within 34 hours of disclosure, multiple threat actors exploited CVE-2026-142748 
     expect(cleanedMd).not.toContain("AI Research 25");
     expect(cleanedMd).toContain("multiple threat actors exploited CVE-2026-142748");
   });
+
+  it("strips The Atlantic Ethyca cookie notice + Site Navigation mega-menu before H1 (v2.2.13)", () => {
+    const rawMd = `We use cookies and similar technologies to serve you interest-based ads.
+
+Data Sales, Sharing, and Targeted Advertising
+
+- [x] On
+
+[Consent powered by Ethyca](https://www.ethyca.com/janus)
+
+## Site Navigation
+
+* [Ideas](https://www.theatlantic.com/ideas/)
+* [Global](https://www.theatlantic.com/international/)
+
+# The Pro-Netanyahu Mobs Are Sending a Message to Trump
+
+Actual article body paragraph.`;
+
+    const cleanedMd = cleanArticleMarkdown(rawMd);
+    expect(cleanedMd).not.toContain("Ethyca");
+    expect(cleanedMd).not.toContain("Site Navigation");
+    expect(cleanedMd).toContain("# The Pro-Netanyahu Mobs Are Sending a Message to Trump");
+    expect(cleanedMd).toContain("Actual article body paragraph.");
+
+    const rawHtml = `<h2>Site Navigation</h2><ul><li><a href="https://www.theatlantic.com/ideas/">Ideas</a></li></ul><h1>The Pro-Netanyahu Mobs Are Sending a Message to Trump</h1><p>Actual article body paragraph.</p>`;
+    const cleanedHtml = cleanArticleHtml(rawHtml);
+    expect(cleanedHtml).not.toContain("Site Navigation");
+    expect(cleanedHtml).toContain("Actual article body paragraph.");
+  });
+
+  it("strips Squarespace announcement bar and Open Menu Close Menu nav before H1 (v2.2.13)", () => {
+    const rawMd = `LOOKING FOR A PHOTOGRAPHY PRESENT IDEA THIS CHRISTMAS?
+
+Open Menu Close Menu
+
+[Cart (0)](https://edinburghphotographyworkshop.com/cart)
+
+# Make 2027 Your Best Photography Year: 7 Resolutions That Work
+
+Looking for photography New Year's resolutions for 2027?`;
+
+    const cleanedMd = cleanArticleMarkdown(rawMd);
+    expect(cleanedMd).not.toContain("Open Menu Close Menu");
+    expect(cleanedMd).not.toContain("Cart (0)");
+    expect(cleanedMd).toContain("Make 2027 Your Best Photography Year");
+    expect(cleanedMd).toContain("New Year's resolutions for 2027");
+  });
 });

@@ -1113,6 +1113,13 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
     /^[ \t]*\[Skip to (?:main )?content\]\([^)\n]+\)[ \t]*(?:##[ \t]*Site Navigation)?[ \t]*$\n?/gim,
     ""
   );
+  // 15t. v2.2.13: Strip Ethyca cookie banner, The Atlantic mega-menu, and Squarespace Open/Close Menu chrome before H1
+  md = md.replace(
+    /^\s*We use cookies and similar technologies[\s\S]{0,1800}?Consent powered by Ethyca[^\n]*\n+/i,
+    ""
+  );
+  md = md.replace(/^\s*#{1,6}[ \t]+Site Navigation[\s\S]{0,10000}?(?=\n#\s+\S)/i, "");
+  md = md.replace(/^[\s\S]{0,2000}?Open Menu Close Menu[\s\S]{0,10000}?(?=\n#\s+\S)/i, "");
 
   // 16. Repair missing whitespace before/after inline markdown links (e.g. "The Register[revealed](...) problems")
   md = md.replace(/([A-Za-z0-9])(\[[A-Za-z0-9][^\]]*\]\(https?:\/\/[^)]+\))/g, "$1 $2");
@@ -2003,6 +2010,11 @@ export function cleanArticleHtml(rawHtml?: string | null, expectedTitle?: string
     /^\s*<p\b[^>]*>\s*<a\b[^>]*>Skip to (?:main )?content<\/a>\s*##\s*Site Navigation\s*<\/p>(?:\s*<p\b[^>]*>[\s\S]{0,400}?<\/p>){0,6}/i,
     ""
   );
+  html = html.replace(
+    /^\s*<h[1-6]\b[^>]*>\s*Site Navigation\s*<\/h[1-6]>[\s\S]{0,12000}?(?=<h1\b[^>]*>)/i,
+    ""
+  );
+  html = html.replace(/^[\s\S]{0,2500}?Open Menu Close Menu[\s\S]{0,12000}?(?=<h1\b[^>]*>)/i, "");
   html = html.replace(
     /<p\b[^>]*>\s*\[#\]\([^)]*(?:commentID=|permalink to this comment)[^)]*\)\s*<\/p>/gi,
     ""

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [2.2.13] - 2026-12-30
+
+### Fixed
+- **Extended Leading-Chrome Title Window (`rust-engine/src/cleaner.rs`):** Raised `strip_leading_chrome_html()` heading-match scan from 4,500 to 12,000 bytes (guarded by >= 40 trailing body words) so large Jina navigation headers before `<h1>` are cleanly stripped across publishers.
+- **The Atlantic & Squarespace Front-Matter Stripping (`rust-engine/src/cleaner.rs`, `src/lib/utils/clean-article.ts`):** Added deterministic leading-chrome strippers for Ethyca cookie consent banners, `Site Navigation` mega-menus, and Squarespace announcement / `Open Menu Close Menu` headers before `<h1>` / `# `, resolving open feedback on *The Pro-Netanyahu Mobs Are Sending a Message to Trump* and cleaning *Edinburgh Photography Workshop* articles.
+- **Regression Unit Tests (`rust-engine/src/cleaner.rs`, `src/lib/utils/clean-article.test.ts`):** Added Rust and TypeScript unit tests covering both The Atlantic Ethyca/mega-menu and Squarespace menu fixtures.
+
 ## [2.2.12] - 2026-12-26
 
 ### Fixed

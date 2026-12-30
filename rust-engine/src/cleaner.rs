@@ -242,6 +242,21 @@ static RE_JINA_SKIP_NAV_MD: Lazy<Regex> = Lazy::new(|| {
 static RE_SKIP_CONTENT_HREF_MD: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?im)^[ \t]*\[Skip to (?:main )?content\]\([^)\n]+\)[ \t]*(?:##[ \t]*Site Navigation)?[ \t]*$\n?").unwrap()
 });
+static RE_ETHYCA_CONSENT_MD: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)^\s*We use cookies and similar technologies.*?Consent powered by Ethyca[^\n]*\n+").unwrap()
+});
+static RE_SITE_NAV_TO_H1_MD: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)^\s*#{1,6}[ \t]+Site Navigation.*?(\n#\s+\S)").unwrap()
+});
+static RE_SQUARESPACE_MENU_TO_H1_MD: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)^.*?Open Menu Close Menu.*?(\n#\s+\S)").unwrap()
+});
+static RE_SITE_NAV_TO_H1_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)^\s*<h[1-6]\b[^>]*>\s*Site Navigation\s*</h[1-6]>.*?(<h1\b[^>]*>)").unwrap()
+});
+static RE_SQUARESPACE_MENU_TO_H1_HTML: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)^.*?Open Menu Close Menu.*?(<h1\b[^>]*>)").unwrap()
+});
 static RE_MD_TRAILING_COMMENTS: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?im)(?:^|\n)(?:[-*][ \t]+\[print\]\([^)\n]+\)\s*\n+)?#{1,6}[ \t]+comments[ \t]*\n[\s\S]*$"#).unwrap()
 });
@@ -666,7 +681,9 @@ pub fn clean_article_html_with_context(
     let without_u42_rel = RE_UNIT42_RELATED_PRODUCTS_HTML.replace_all(&without_u42_clock, "");
     let without_atlantic_on = RE_ATLANTIC_ON_UL_HTML.replace_all(&without_u42_rel, "");
     let without_ethyca = RE_ETHYCA_P_HTML.replace_all(&without_atlantic_on, "");
-    let without_mr_thankyou = strip_leading_match_within(&without_ethyca, &RE_MR_SUB_THANKYOU_HTML, 800);
+    let without_site_nav_h1 = strip_prefix_to_cap1_if_bounded(&without_ethyca, &RE_SITE_NAV_TO_H1_HTML, 12000);
+    let without_sqsp_menu_h1 = strip_prefix_to_cap1_if_bounded(&without_site_nav_h1, &RE_SQUARESPACE_MENU_TO_H1_HTML, 12000);
+    let without_mr_thankyou = strip_leading_match_within(&without_sqsp_menu_h1, &RE_MR_SUB_THANKYOU_HTML, 800);
     let without_fa_issue = strip_leading_match_within(&without_mr_thankyou, &RE_FA_NEW_ISSUE_BANNER_HTML, 800);
     let without_lead_sp_p = strip_leading_match_within(&without_fa_issue, &RE_LEADING_SPONSORED_P_HTML, 800);
     let unproxied = rewrite_image_proxy_urls(&without_lead_sp_p, base_url);
@@ -1363,6 +1380,17 @@ fn prune_leading_chrome_children(
     }
 }
 
+fn strip_prefix_to_cap1_if_bounded(input: &str, re: &Regex, max_bytes: usize) -> String {
+    if let Some(caps) = re.captures(input) {
+        if let Some(c1) = caps.get(1) {
+            if c1.start() <= max_bytes {
+                return input[c1.start()..].to_string();
+            }
+        }
+    }
+    input.to_string()
+}
+
 /// Structurally removes leading duplicate titles, nav/breadcrumb/share lists, cookie banners,
 /// logo links, and standalone action/meta links until the first substantive article body block.
 fn strip_leading_chrome_html(html: &str, expected_title: Option<&str>) -> String {
@@ -1378,7 +1406,7 @@ fn strip_leading_chrome_html(html: &str, expected_title: Option<&str>) -> String
             let mut cut_end: Option<usize> = None;
             for caps in RE_LEADING_TITLE_H12_HTML.captures_iter(html) {
                 let m = caps.get(0).unwrap();
-                if m.start() > 4500 {
+                if m.start() > 12000 {
                     break;
                 }
                 let inner_plain = RE_HTML_TAG_ANY.replace_all(&caps[1], " ");
@@ -1662,7 +1690,10 @@ pub fn clean_article_markdown(raw_md: &str) -> String {
     let without_md_reg_pub = RE_REG_PUBLISHED_MD.replace_all(&without_md_reg_rm, "");
     let without_md_fa = RE_MD_FA_ACTION.replace_all(&without_md_reg_pub, "");
     let without_md_skip_nav = RE_JINA_SKIP_NAV_MD.replace(&without_md_fa, "");
-    let without_md_skip_line = RE_SKIP_CONTENT_HREF_MD.replace_all(&without_md_skip_nav, "");
+    let without_md_ethyca = strip_leading_match_within(&without_md_skip_nav, &RE_ETHYCA_CONSENT_MD, 2500);
+    let without_md_site_nav_h1 = strip_prefix_to_cap1_if_bounded(&without_md_ethyca, &RE_SITE_NAV_TO_H1_MD, 12000);
+    let without_md_sqsp_h1 = strip_prefix_to_cap1_if_bounded(&without_md_site_nav_h1, &RE_SQUARESPACE_MENU_TO_H1_MD, 12000);
+    let without_md_skip_line = RE_SKIP_CONTENT_HREF_MD.replace_all(&without_md_sqsp_h1, "");
     let without_md_podcast = RE_MD_PODCAST_BADGE_LINE.replace_all(&without_md_skip_line, |caps: &regex::Captures| {
         let alt = caps.get(1).or_else(|| caps.get(3)).map(|m| m.as_str()).unwrap_or("");
         let src = caps.get(2).or_else(|| caps.get(4)).map(|m| m.as_str()).unwrap_or("");
@@ -2282,5 +2313,26 @@ mod tests {
         assert!(!atl_md_clean.contains("Skip to content"));
         assert!(!atl_md_clean.contains("Site Navigation"));
         assert!(atl_md_clean.contains("Actual Atlantic article body"));
+
+        // 5. v2.2.13: The Atlantic Ethyca cookie notice + mega-menu before H1
+        let atl_full_md = "We use cookies and similar technologies to serve you interest-based ads.\n\nData Sales, Sharing, and Targeted Advertising\n\n- [x] On\n\n[Consent powered by Ethyca](https://www.ethyca.com/janus)\n\n## Site Navigation\n\n* [Ideas](https://www.theatlantic.com/ideas/)\n* [Global](https://www.theatlantic.com/international/)\n\n# The Pro-Netanyahu Mobs Are Sending a Message to Trump\n\nActual article body paragraph.";
+        let atl_full_clean = clean_article_markdown(atl_full_md);
+        assert!(!atl_full_clean.contains("Ethyca"));
+        assert!(!atl_full_clean.contains("Site Navigation"));
+        assert!(atl_full_clean.contains("# The Pro-Netanyahu Mobs Are Sending a Message to Trump"));
+        assert!(atl_full_clean.contains("Actual article body paragraph."));
+
+        let atl_full_html = "<h2>Site Navigation</h2><ul><li><a href=\"https://www.theatlantic.com/ideas/\">Ideas</a></li></ul><h1>The Pro-Netanyahu Mobs Are Sending a Message to Trump</h1><p>Actual article body paragraph with enough words to remain cleanly intact after structural chrome pruning runs on this document.</p>";
+        let atl_full_html_clean = clean_article_html(atl_full_html);
+        assert!(!atl_full_html_clean.contains("Site Navigation"));
+        assert!(atl_full_html_clean.contains("Actual article body paragraph"));
+
+        // 6. v2.2.13: Squarespace Open Menu Close Menu announcement/nav header before H1
+        let sqsp_md = "LOOKING FOR A PHOTOGRAPHY PRESENT IDEA THIS CHRISTMAS?\n\nOpen Menu Close Menu\n\n[Cart (0)](https://edinburghphotographyworkshop.com/cart)\n\n# Make 2027 Your Best Photography Year: 7 Resolutions That Work\n\nLooking for photography New Year's resolutions for 2027?";
+        let sqsp_md_clean = clean_article_markdown(sqsp_md);
+        assert!(!sqsp_md_clean.contains("Open Menu Close Menu"));
+        assert!(!sqsp_md_clean.contains("Cart (0)"));
+        assert!(sqsp_md_clean.contains("Make 2027 Your Best Photography Year"));
+        assert!(sqsp_md_clean.contains("New Year's resolutions for 2027"));
     }
 }
