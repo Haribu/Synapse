@@ -1372,10 +1372,23 @@ impl SynapseDb {
                     )?;
                 }
                 if let Some(starred) = is_starred {
-                    tx.execute(
-                        "UPDATE reading_list SET is_starred = ?1 WHERE id = ?2",
-                        params![starred as i64, id],
-                    )?;
+                    if !starred {
+                        let deleted = tx.execute(
+                            "DELETE FROM reading_list WHERE id = ?1 AND coalesce(is_starred, 0) = 1 AND coalesce(is_work, 0) = 0 AND coalesce(source_context, '') LIKE 'Imported:%'",
+                            params![id],
+                        )?;
+                        if deleted == 0 {
+                            tx.execute(
+                                "UPDATE reading_list SET is_starred = 0 WHERE id = ?1",
+                                params![id],
+                            )?;
+                        }
+                    } else {
+                        tx.execute(
+                            "UPDATE reading_list SET is_starred = 1 WHERE id = ?1",
+                            params![id],
+                        )?;
+                    }
                 }
             }
         }
@@ -1684,7 +1697,17 @@ impl SynapseDb {
         }
         if let Some(s) = is_starred {
             let flag = s as i64;
-            tx.execute("UPDATE reading_list SET is_starred = ?1 WHERE id = ?2", params![flag, id])?;
+            if !s {
+                let deleted = tx.execute(
+                    "DELETE FROM reading_list WHERE id = ?1 AND coalesce(is_starred, 0) = 1 AND coalesce(is_work, 0) = 0 AND coalesce(source_context, '') LIKE 'Imported:%'",
+                    params![id],
+                )?;
+                if deleted == 0 {
+                    tx.execute("UPDATE reading_list SET is_starred = 0 WHERE id = ?1", params![id])?;
+                }
+            } else {
+                tx.execute("UPDATE reading_list SET is_starred = 1 WHERE id = ?1", params![id])?;
+            }
             tx.execute(
                 "UPDATE feed_items SET is_starred = ?1 WHERE url = ?2 OR title = ?3 OR (?4 IS NOT NULL AND id = ?4)",
                 params![flag, url, title, source_id],
@@ -2417,5 +2440,50 @@ mod tests {
         let h2 = db.health_check().unwrap();
         assert_eq!(h1.referrer_leaks, h2.referrer_leaks);
         assert_eq!(h1.css_snippet_leaks, h2.css_snippet_leaks);
+    }
+
+    #[test]
+    fn unstar_imported_reading_list_deletes_instead_of_resurrecting() {
+        let db = SynapseDb::open_in_memory().unwrap();
+        let (imported, _) = db
+            .upsert_reading_list_item(
+                "https://example.org/legacy-feedly-post",
+                "Legacy Feedly Saved Article",
+                None,
+                Some("Imported: Example Blog"),
+                Some("<p>Legacy imported article body text long enough to store cleanly.</p>"),
+                Some("Legacy imported article body text."),
+                false,
+            )
+            .unwrap();
+        db.update_reading_list_flags(&imported.id, None, Some(true), None).unwrap();
+
+        let (native, _) = db
+            .upsert_reading_list_item(
+                "https://example.org/deep-research-post",
+                "Native Deep Research Article",
+                None,
+                Some("Research Inbox"),
+                Some("<p>Deep research article body text long enough to store cleanly.</p>"),
+                Some("Deep research article body text."),
+                false,
+            )
+            .unwrap();
+        db.update_reading_list_flags(&native.id, None, Some(true), None).unwrap();
+
+        db.update_items_batch(&[imported.id.clone(), native.id.clone()], None, Some(false), None, None, None, None)
+            .unwrap();
+
+        let starred = db
+            .query_items(&ItemFilter {
+                starred_only: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(starred.len(), 0);
+
+        let rl = db.list_reading_list_with_mode(false).unwrap();
+        assert_eq!(rl.len(), 1);
+        assert_eq!(rl[0].id, native.id);
     }
 }

@@ -1118,8 +1118,11 @@ export function cleanArticleMarkdown(rawMarkdown?: string | null, expectedTitle?
     /^\s*We use cookies and similar technologies[\s\S]{0,1800}?Consent powered by Ethyca[^\n]*\n+/i,
     ""
   );
-  md = md.replace(/^\s*#{1,6}[ \t]+Site Navigation[\s\S]{0,10000}?(?=\n#\s+\S)/i, "");
-  md = md.replace(/^[\s\S]{0,2000}?Open Menu Close Menu[\s\S]{0,10000}?(?=\n#\s+\S)/i, "");
+  md = md.replace(
+    /^[\s\S]{0,3000}?#{1,6}[ \t]+Site Navigation[\s\S]{0,12000}?(?=\r?\n#[ \t]+\S)/i,
+    ""
+  );
+  md = md.replace(/^[\s\S]{0,3000}?Open Menu Close Menu[\s\S]{0,12000}?(?=\r?\n#[ \t]+\S)/i, "");
 
   // 16. Repair missing whitespace before/after inline markdown links (e.g. "The Register[revealed](...) problems")
   md = md.replace(/([A-Za-z0-9])(\[[A-Za-z0-9][^\]]*\]\(https?:\/\/[^)]+\))/g, "$1 $2");

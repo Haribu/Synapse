@@ -246,16 +246,16 @@ static RE_ETHYCA_CONSENT_MD: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?is)^\s*We use cookies and similar technologies.*?Consent powered by Ethyca[^\n]*\n+").unwrap()
 });
 static RE_SITE_NAV_TO_H1_MD: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?is)^\s*#{1,6}[ \t]+Site Navigation.*?(\n#\s+\S)").unwrap()
+    Regex::new(r"(?is)#{1,6}[ \t]+Site Navigation.*?(\r?\n#[ \t]+\S)").unwrap()
 });
 static RE_SQUARESPACE_MENU_TO_H1_MD: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?is)^.*?Open Menu Close Menu.*?(\n#\s+\S)").unwrap()
+    Regex::new(r"(?is)Open Menu Close Menu.*?(\r?\n#[ \t]+\S)").unwrap()
 });
 static RE_SITE_NAV_TO_H1_HTML: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?is)^\s*<h[1-6]\b[^>]*>\s*Site Navigation\s*</h[1-6]>.*?(<h1\b[^>]*>)").unwrap()
+    Regex::new(r"(?is)<h[1-6]\b[^>]*>\s*Site Navigation\s*</h[1-6]>.*?(<h1\b[^>]*>)").unwrap()
 });
 static RE_SQUARESPACE_MENU_TO_H1_HTML: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?is)^.*?Open Menu Close Menu.*?(<h1\b[^>]*>)").unwrap()
+    Regex::new(r"(?is)Open Menu Close Menu.*?(<h1\b[^>]*>)").unwrap()
 });
 static RE_MD_TRAILING_COMMENTS: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?im)(?:^|\n)(?:[-*][ \t]+\[print\]\([^)\n]+\)\s*\n+)?#{1,6}[ \t]+comments[ \t]*\n[\s\S]*$"#).unwrap()
@@ -1382,9 +1382,9 @@ fn prune_leading_chrome_children(
 
 fn strip_prefix_to_cap1_if_bounded(input: &str, re: &Regex, max_bytes: usize) -> String {
     if let Some(caps) = re.captures(input) {
-        if let Some(c1) = caps.get(1) {
-            if c1.start() <= max_bytes {
-                return input[c1.start()..].to_string();
+        if let (Some(m), Some(c1)) = (caps.get(0), caps.get(1)) {
+            if m.start() <= 3000 && c1.start() <= max_bytes {
+                return input[c1.start()..].trim_start().to_string();
             }
         }
     }
@@ -2326,6 +2326,12 @@ mod tests {
         let atl_full_html_clean = clean_article_html(atl_full_html);
         assert!(!atl_full_html_clean.contains("Site Navigation"));
         assert!(atl_full_html_clean.contains("Actual article body paragraph"));
+
+        // 5b. v2.2.13: Atlantic mega-menu preceded by a short link/header line before H1
+        let atl_prefixed_md = "[Global](https://www.theatlantic.com/international/)\n\n## Site Navigation\n\n* [Ideas](https://www.theatlantic.com/ideas/)\n\n# The Pro-Netanyahu Mobs Are Sending a Message to Trump\n\nActual article body paragraph.";
+        let atl_prefixed_clean = clean_article_markdown(atl_prefixed_md);
+        assert!(!atl_prefixed_clean.contains("Site Navigation"));
+        assert!(atl_prefixed_clean.starts_with("# The Pro-Netanyahu Mobs Are Sending a Message to Trump"));
 
         // 6. v2.2.13: Squarespace Open Menu Close Menu announcement/nav header before H1
         let sqsp_md = "LOOKING FOR A PHOTOGRAPHY PRESENT IDEA THIS CHRISTMAS?\n\nOpen Menu Close Menu\n\n[Cart (0)](https://edinburghphotographyworkshop.com/cart)\n\n# Make 2027 Your Best Photography Year: 7 Resolutions That Work\n\nLooking for photography New Year's resolutions for 2027?";
