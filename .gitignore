@@ -48,3 +48,7 @@ rust-engine/target/
 .DS_Store
 **/.DS_Store
 
+
+# Paired Drive/Obsidian mounts
+_drive
+_obsidian
